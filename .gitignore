@@ -1,0 +1,7 @@
+node_modules/
+tmp-*/
+*.log
+dist/
+bin/
+.workbuddy/
+项目审查与优化建议_*.md

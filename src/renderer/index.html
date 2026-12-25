@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenMusic</title>
+  <!-- Element Plus 样式：浅色基础 + 官方深色变量集（html.dark，由 theme.js 切换） -->
+  <link rel="stylesheet" href="./vendor/element-plus.css" />
+  <link rel="stylesheet" href="./vendor/element-plus-dark.css" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app"></div>
+
+  <!-- 第三方 UMD 库（本地离线，由 scripts/copy-vendor.js 复制到 vendor/） -->
+  <script src="./vendor/vue.global.prod.js"></script>
+  <script src="./vendor/element-plus.full.min.js"></script>
+  <script src="./vendor/element-plus.zh-cn.min.js"></script>
+
+  <!-- 主进程 / 渲染进程共享常量（OM_CONST） -->
+  <script src="../shared/constants.js"></script>
+
+  <!-- 页面脚本（挂载到 window.OM.pages / window.OM.components） -->
+  <script src="./pages/shared.js"></script>
+  <script src="./pages/audioConvert.js"></script>
+  <script src="./pages/videoToAudio.js"></script>
+  <script src="./pages/audioMerge.js"></script>
+  <script src="./pages/audioCompress.js"></script>
+  <script src="./pages/audioSplit.js"></script>
+  <script src="./pages/id3Edit.js"></script>
+  <script src="./pages/lyricConvert.js"></script>
+  <!-- 主题切换（浅色 / 深色 / 跟随系统），需在 app.js 调用 OM.theme.apply 之前加载 -->
+  <script src="./theme.js"></script>
+  <script src="./pages/settingsDialog.js"></script>
+
+  <!-- 根应用：标题栏 / 侧边导航 / 页面切换 / 全局设置 -->
+  <script src="./app.js"></script>
+</body>
+</html>

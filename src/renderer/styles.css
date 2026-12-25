@@ -1,0 +1,1143 @@
+/* ==========================================================================
+   OpenMusic 渲染层样式（浅色简洁风格，主色 #545FF2）
+   ========================================================================== */
+
+:root {
+  --om-primary: #545FF2;
+  --om-primary-hover: #4651E6;
+  --om-primary-active: #3D48D4;
+  --om-primary-soft: #EEF0FE;
+  --om-primary-softer: #F5F6FF;
+  --om-bg: #F5F6FA;
+  --om-card: #FFFFFF;
+  --om-border: #E8EAF2;
+  --om-border-light: #F0F1F6;
+  --om-text: #1F2333;
+  --om-text-2: #4B5563;
+  --om-text-3: #8A90A6;
+  --om-danger: #E5484D;
+  --om-success: #16A34A;
+  --om-warning: #D97706;
+  --om-radius: 12px;
+  --om-titlebar-h: 40px;
+  --om-sidebar-w: 168px;
+
+  /* 滚动条 / 表格专用色（原为硬编码，深色主题在文件末尾的 html.dark 中覆盖） */
+  --om-scrollbar: #D5D9E8;
+  --om-scrollbar-hover: #B9BFD6;
+  --om-table-head-bg: #F8F9FC;
+  --om-table-head-text: #666D85;
+  --om-table-row-hover: #F7F8FD;
+  --om-table-text: #2C3145;
+
+  /* Element Plus 主题变量（与主色保持一致） */
+  --el-color-primary: #545FF2;
+  --el-color-primary-light-3: #8790F6;
+  --el-color-primary-light-5: #AAAFF9;
+  --el-color-primary-light-7: #CCCFFB;
+  --el-color-primary-light-8: #DDDFFC;
+  --el-color-primary-light-9: #EEEFFE;
+  --el-color-primary-dark-2: #434CC2;
+  --el-border-radius-base: 6px;
+  --el-font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --el-text-color-primary: #1F2333;
+  --el-text-color-regular: #3D4356;
+  --el-border-color: #DCDFEA;
+  --el-border-color-light: #E4E7F0;
+  --el-border-color-lighter: #ECEEF5;
+  --el-fill-color-light: #F5F6FA;
+  /* 表格当前行高亮（highlight-current-row） */
+  --el-table-current-row-bg-color: var(--om-primary-softer);
+}
+
+* { box-sizing: border-box; }
+
+html, body, #app {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body {
+  font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-size: 13px;
+  color: var(--om-text);
+  background: var(--om-bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+input, textarea { user-select: text; }
+
+/* 滚动条 */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--om-scrollbar);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--om-scrollbar-hover);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* ==========================================================================
+   通用图标
+   ========================================================================== */
+.om-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.om-icon svg { width: 100%; height: 100%; display: block; }
+
+/* ==========================================================================
+   根布局
+   ========================================================================== */
+.om-app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+  background: var(--om-bg);
+}
+
+/* 自定义标题栏 */
+.om-titlebar {
+  height: var(--om-titlebar-h);
+  flex: none;
+  display: flex;
+  align-items: center;
+  background: var(--om-card);
+  border-bottom: 1px solid var(--om-border);
+  padding-left: 14px;
+  position: relative;
+  z-index: 20;
+  -webkit-app-region: drag;
+}
+.om-brand { display: flex; align-items: center; gap: 8px; width: 154px; flex: none; }
+.om-brand-logo { width: 22px; height: 22px; display: inline-flex; flex: none; }
+.om-brand-logo svg { width: 100%; height: 100%; display: block; }
+.om-brand-name {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  background: linear-gradient(90deg, #4B55EE 0%, #7B5CF5 60%, #A855F7 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  white-space: nowrap;
+}
+.om-titlebar-title {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 12.5px;
+  color: #6B7186;
+  letter-spacing: 0.5px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.om-win-actions {
+  margin-left: auto;
+  height: 100%;
+  display: flex;
+  -webkit-app-region: no-drag;
+}
+.om-winbtn {
+  width: 44px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: #5A6078;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  outline: none;
+  padding: 0;
+  transition: background 0.15s, color 0.15s;
+  -webkit-app-region: no-drag;
+}
+.om-winbtn:hover { background: #F0F1F6; color: #1F2333; }
+.om-winbtn.close:hover { background: #E5484D; color: #ffffff; }
+.om-winbtn svg { width: 12px; height: 12px; display: block; }
+
+.om-shell { flex: 1; min-height: 0; display: flex; }
+
+/* 侧边栏 */
+.om-sidebar {
+  width: var(--om-sidebar-w);
+  flex: none;
+  background: var(--om-card);
+  border-right: 1px solid var(--om-border);
+  display: flex;
+  flex-direction: column;
+  padding: 10px 0 8px;
+  min-height: 0;
+}
+.om-sidebar-caption {
+  font-size: 11px;
+  color: #A0A6BA;
+  padding: 2px 18px 6px;
+  letter-spacing: 1px;
+}
+.om-nav { display: flex; flex-direction: column; gap: 3px; padding: 0 10px; overflow-y: auto; }
+.om-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: #4A5068;
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+  outline: none;
+  text-align: left;
+  flex: none;
+}
+.om-nav-item:hover { background: #F4F5FB; color: #232842; }
+.om-nav-item.active {
+  background: var(--om-primary-soft);
+  color: var(--om-primary);
+  font-weight: 600;
+}
+.om-nav-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 18px;
+  border-radius: 0 2px 2px 0;
+  background: var(--om-primary);
+}
+.om-nav-icon { width: 17px; height: 17px; display: inline-flex; flex: none; }
+.om-nav-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.om-sidebar-foot {
+  margin-top: auto;
+  padding: 8px 10px 0;
+  border-top: 1px solid var(--om-border-light);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: none;
+}
+.om-sidebar-ver { text-align: center; font-size: 11px; color: #B3B8CA; padding-top: 2px; }
+.om-ffmpeg-warn {
+  font-size: 11px;
+  color: #C2410C;
+  background: #FFF4E8;
+  border-radius: 6px;
+  padding: 4px 8px;
+  text-align: center;
+}
+
+/* 主内容区 */
+.om-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--om-bg);
+  overflow: hidden;
+  position: relative;
+}
+
+/* ==========================================================================
+   页面基础
+   ========================================================================== */
+.om-page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  position: relative;
+  min-height: 0;
+  outline: none;
+}
+.om-page-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+}
+.om-page-heading { min-width: 0; }
+.om-page-title {
+  margin: 0 0 3px;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--om-text);
+  letter-spacing: 0.2px;
+  line-height: 1.25;
+}
+.om-page-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--om-text-3);
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 560px;
+}
+.om-page-tools { display: flex; align-items: center; gap: 8px; flex: none; }
+.om-page-tools .el-button { margin-left: 0 !important; }
+
+.om-page-body { flex: 1; min-height: 0; display: flex; gap: 12px; }
+
+.om-card {
+  background: var(--om-card);
+  border-radius: var(--om-radius);
+  border: 1px solid rgba(232, 234, 242, 0.85);
+  box-shadow: 0 1px 2px rgba(24, 30, 66, 0.04), 0 4px 14px rgba(24, 30, 66, 0.03);
+}
+
+/* Element Plus 按钮微调 */
+.el-button { font-weight: 500; }
+.el-button .el-button__text,
+.el-button > span { display: inline-flex; align-items: center; }
+.el-button > span > .om-icon,
+.el-button > .om-icon { margin-right: 5px; }
+.el-button--primary:hover,
+.el-button--primary:focus {
+  background-color: var(--om-primary-hover) !important;
+  border-color: var(--om-primary-hover) !important;
+}
+.el-button--primary:active {
+  background-color: var(--om-primary-active) !important;
+  border-color: var(--om-primary-active) !important;
+}
+
+/* ==========================================================================
+   文件卡片 / 空状态 / 表格
+   ========================================================================== */
+.om-files-card {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+.om-files-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 14px 6px;
+}
+.om-files-title { font-size: 13px; font-weight: 600; color: #2A2F45; }
+.om-files-count { font-size: 12px; color: var(--om-text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.om-empty {
+  flex: 1;
+  min-height: 0;
+  margin: 2px 12px 12px;
+  border: 1.5px dashed #C7CDE6;
+  border-radius: 10px;
+  background: #FAFBFF;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 14px 20px;
+  gap: 6px;
+  transition: border-color 0.15s, background 0.15s;
+  overflow: hidden;
+}
+.om-empty-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--om-primary-soft);
+  color: var(--om-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+  flex: none;
+}
+.om-empty-title { font-size: 13.5px; font-weight: 600; color: #2A2F45; line-height: 1.5; }
+.om-empty-sub { font-size: 12px; color: var(--om-text-3); max-width: 420px; line-height: 1.65; }
+.om-empty-actions { margin-top: 8px; display: flex; align-items: center; gap: 8px; }
+.om-empty-actions .el-button { margin-left: 0 !important; }
+.om-empty-sm { margin: 4px 10px 10px; border: none; background: transparent; }
+.om-empty-sm .om-empty-icon { width: 54px; height: 54px; }
+.om-page.om-dragging .om-empty { border-color: var(--om-primary); background: #F2F3FF; }
+
+.om-drop-overlay {
+  position: absolute;
+  inset: 6px;
+  border-radius: 10px;
+  border: 1.5px dashed var(--om-primary);
+  background: rgba(84, 95, 242, 0.08);
+  color: var(--om-primary);
+  font-weight: 600;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.om-table-wrap {
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px 8px;
+  overflow: hidden;
+}
+.om-table-wrap .el-table {
+  --el-table-border-color: var(--om-border-light);
+  --el-table-header-bg-color: var(--om-table-head-bg);
+  --el-table-header-text-color: var(--om-table-head-text);
+  --el-table-row-hover-bg-color: var(--om-table-row-hover);
+  --el-table-text-color: var(--om-table-text);
+  /* Element Plus 在 .el-table 自身重新声明该变量，:root 中的值需在此重复才能生效 */
+  --el-table-current-row-bg-color: var(--om-primary-softer);
+  font-size: 12.5px;
+  border-radius: 8px;
+}
+.om-table-wrap .el-table th.el-table__cell {
+  font-weight: 600;
+  font-size: 12px;
+  padding: 6px 0;
+  background: var(--om-table-head-bg);
+}
+.om-table-wrap .el-table td.el-table__cell { padding: 5px 0; }
+.om-table-wrap .el-table .cell { padding: 0 8px; line-height: 1.4; }
+.om-table-wrap .el-table__inner-wrapper::before { display: none; }
+.om-table-wrap .el-table .om-row-error td.el-table__cell { background: #FFF7F7; }
+.om-table-wrap .el-table__empty-text { color: #A0A6BA; font-size: 12.5px; }
+
+.om-file-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.om-file-ext {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--om-primary-soft);
+  color: #4B55EE;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  line-height: 1;
+}
+.om-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #262B40;
+}
+.om-muted { color: var(--om-text-3); font-variant-numeric: tabular-nums; }
+.om-red { color: var(--om-danger) !important; }
+
+/* 状态列 */
+.om-status-cell { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.om-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  white-space: nowrap;
+  line-height: 18px;
+}
+.om-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; display: inline-block; }
+.om-status.muted { color: var(--om-text-3); }
+.om-status.muted .om-dot { background: #C3C8D9; }
+.om-status.active { color: var(--om-primary); }
+.om-status.active .om-dot { animation: om-pulse 1.1s ease-in-out infinite; }
+.om-status.done { color: var(--om-success); }
+.om-status.failed { color: var(--om-danger); }
+.om-status.warn { color: var(--om-warning); }
+@keyframes om-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
+.om-outpath {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: #6B7186;
+  font-size: 11px;
+  cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 15px;
+}
+.om-outpath:hover { color: var(--om-primary); }
+.om-outpath .om-icon { flex: none; }
+.om-outpath-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+
+/* 进度列 */
+.om-progress-cell { padding-right: 2px; min-width: 0; }
+.om-progress-cell .el-progress { align-items: center; }
+.om-progress-cell .el-progress-bar { padding-right: 6px; }
+.om-progress-cell .el-progress__text { font-size: 11px !important; min-width: 32px; color: #6B7186; font-variant-numeric: tabular-nums; }
+.om-progress-cell .el-progress-bar__outer { background: #ECEEF8; }
+.om-indet {
+  height: 7px;
+  border-radius: 99px;
+  background: #EAECF8;
+  overflow: hidden;
+  position: relative;
+}
+.om-indet::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -45%;
+  width: 45%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #A9AFF9, #545FF2);
+  animation: om-indet 1.15s ease-in-out infinite;
+}
+@keyframes om-indet {
+  0% { left: -45%; }
+  100% { left: 100%; }
+}
+
+/* 行操作按钮 */
+.om-row-actions { display: flex; align-items: center; gap: 1px; }
+.om-act {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #7A8098;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+  outline: none;
+  flex: none;
+}
+.om-act:hover { background: var(--om-primary-soft); color: var(--om-primary); }
+.om-act.danger:hover { background: #FDECEC; color: var(--om-danger); }
+.om-act:disabled { opacity: 0.32; cursor: not-allowed; }
+.om-act:disabled:hover { background: transparent; color: #7A8098; }
+.om-act.danger:disabled:hover { background: transparent; color: #7A8098; }
+
+/* ==========================================================================
+   表格行交互：序号 / 拖拽手柄 / 拖拽中 / 拖放指示线 / 行入场动画
+   ========================================================================== */
+.om-row-index { display: inline-block; min-width: 14px; text-align: center; }
+.om-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  cursor: grab;
+  color: var(--om-text-3);
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.om-grip:hover { color: var(--om-primary); }
+.om-grip:active { cursor: grabbing; }
+
+.om-table-wrap .el-table__row.om-row-dragging { opacity: 0.45; }
+.om-table-wrap .el-table__row.om-row-dragover-top > td { box-shadow: inset 0 2px 0 var(--om-primary); }
+.om-table-wrap .el-table__row.om-row-dragover-bottom > td { box-shadow: inset 0 -2px 0 var(--om-primary); }
+
+@keyframes om-row-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+/* fill-mode 使用 backwards：动画结束后不再占用 opacity，保证 .om-row-dragging 的透明度生效 */
+.om-table-wrap .el-table__row { animation: om-row-in 0.22s ease backwards; }
+
+/* 输出文件单元（图标 + 可点击文本） */
+.om-output-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  cursor: pointer;
+  color: var(--om-primary);
+}
+.om-output-cell .om-icon { flex: none; }
+.om-output-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.om-output-cell:hover .om-output-text { text-decoration: underline; }
+
+/* 统计：压缩页"节省 X（Y%）" */
+.om-stat.saved,
+.om-stat.saved b { color: var(--om-success); }
+
+/* ==========================================================================
+   设置面板（右侧选项卡片）
+   ========================================================================== */
+.om-options-card {
+  width: 280px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.om-options-title {
+  flex: none;
+  padding: 12px 14px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #2A2F45;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.om-options-title::before {
+  content: '';
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--om-primary);
+  flex: none;
+}
+.om-options-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 14px 12px;
+}
+.om-opt-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  min-height: 32px;
+}
+.om-opt-label {
+  width: 64px;
+  flex: none;
+  font-size: 12.5px;
+  color: #545A70;
+  white-space: nowrap;
+}
+.om-opt-ctrl {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.om-opt-ctrl .el-select { width: 100%; }
+.om-opt-ctrl .el-slider { flex: 1; min-width: 0; margin: 0 2px 0 4px; }
+.om-opt-ctrl .el-slider__runway { margin: 0; height: 6px; }
+.om-volume-val {
+  flex: none;
+  width: 40px;
+  text-align: right;
+  font-size: 12.5px;
+  color: #2A2F45;
+  font-variant-numeric: tabular-nums;
+}
+.om-num-ctrl .el-input-number { width: 118px; flex: none; }
+.om-unit { font-size: 12.5px; color: #7A8098; flex: none; }
+
+.om-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  min-height: 28px;
+}
+.om-switch-label { font-size: 12.5px; color: #545A70; }
+
+.om-field { margin-bottom: 12px; }
+.om-field-label { font-size: 12.5px; color: #545A70; margin-bottom: 5px; font-weight: 500; }
+.el-radio-group.om-radio-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.om-radio-col .el-radio { margin-right: 0; height: 28px; }
+.om-radio-col .el-radio__label { font-size: 13px; }
+.om-dir-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.om-dir-row .el-input { flex: 1; min-width: 0; }
+.om-dir-row .el-button { flex: none; margin-left: 0 !important; }
+
+.om-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--om-text-3);
+  line-height: 1.55;
+  margin-top: 6px;
+}
+.om-hint .om-icon { flex: none; margin-top: 2px; color: #A0A6BA; }
+
+.om-tip-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--om-text-3);
+  line-height: 1.6;
+  background: #F7F8FC;
+  border-radius: 8px;
+  padding: 7px 9px;
+  margin-top: 6px;
+}
+.om-tip-line .om-icon { flex: none; margin-top: 2px; color: #9AA0B8; }
+
+/* ==========================================================================
+   底部操作条
+   ========================================================================== */
+.om-action-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 14px;
+  min-height: 60px;
+}
+.om-action-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  justify-content: center;
+}
+.om-stats {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: #7A8098;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.om-stat b {
+  color: #2A2F45;
+  font-weight: 700;
+  margin-right: 1px;
+  font-variant-numeric: tabular-nums;
+}
+.om-stat.done b { color: var(--om-success); }
+.om-stat.failed b { color: var(--om-danger); }
+.om-stat.active b { color: var(--om-primary); }
+.om-overall { max-width: 360px; }
+.om-overall .el-progress-bar__outer { background: #ECEEF8; }
+.om-overall .el-progress-bar__inner { border-radius: 99px; }
+.om-action-tip { font-size: 12px; color: var(--om-text-3); }
+.om-action-btns { display: flex; align-items: center; gap: 8px; flex: none; }
+.om-action-btns .el-button { margin-left: 0 !important; }
+.om-btn-main { min-width: 124px; font-weight: 600; }
+.om-action-btns .el-button--large { height: 38px; }
+
+/* ==========================================================================
+   ID3 信息编辑页
+   ========================================================================== */
+.om-id3-body { display: flex; gap: 12px; }
+.om-id3-list-card {
+  width: 42%;
+  min-width: 280px;
+  max-width: 470px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+.om-id3-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  /* transition-group 离场项需要绝对定位，容器需为定位上下文 */
+  position: relative;
+}
+/* 列表过渡（<transition-group name="om-list">） */
+.om-list-move,
+.om-list-enter-active,
+.om-list-leave-active { transition: all 0.22s ease; }
+.om-list-enter-from,
+.om-list-leave-to { opacity: 0; transform: translateY(6px); }
+/* 离场项脱离文档流以便其余项平滑移动；左右偏移与 .om-id3-list 的 8px 内边距对齐 */
+.om-list-leave-active { position: absolute; left: 8px; right: 8px; }
+.om-id3-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background 0.12s, border-color 0.12s;
+  flex: none;
+}
+.om-id3-item:hover { background: #F6F7FC; }
+.om-id3-item.active { background: var(--om-primary-soft); border-color: rgba(84, 95, 242, 0.25); }
+.om-id3-item.error { background: #FFF7F7; }
+.om-id3-item-main { flex: 1; min-width: 0; }
+.om-id3-item-name {
+  font-size: 12.5px;
+  color: #262B40;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.om-id3-item.active .om-id3-item-name { color: #3A43D6; }
+.om-id3-item-sub {
+  font-size: 11.5px;
+  color: var(--om-text-3);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 1px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.om-tag-warn {
+  font-size: 10.5px;
+  color: #C2410C;
+  background: #FFF1E6;
+  border-radius: 4px;
+  padding: 0 4px;
+  line-height: 16px;
+  flex: none;
+}
+.om-id3-form-card {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 16px 12px;
+  gap: 10px;
+  overflow-y: auto;
+}
+.om-id3-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: none;
+}
+.om-id3-form-file { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.om-id3-form-meta { min-width: 0; }
+.om-id3-form-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #20253A;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.4;
+}
+.om-id3-form-sub {
+  font-size: 11.5px;
+  color: var(--om-text-3);
+  margin-top: 1px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.om-id3-form-actions { flex: none; }
+.om-id3-form-actions .el-button { margin-left: 0 !important; }
+
+.om-alert-error {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #B42318;
+  background: #FEF1F0;
+  border: 1px solid #FAD4D2;
+  border-radius: 8px;
+  padding: 7px 10px;
+  line-height: 1.5;
+}
+.om-alert-error .om-icon { flex: none; }
+
+.om-id3-fields { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.om-id3-fields.disabled { opacity: 0.78; }
+.om-id3-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px 12px;
+}
+.om-id3-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.om-id3-field.span2 { grid-column: 1 / -1; }
+.om-id3-field label { font-size: 12px; color: #666D85; }
+.om-id3-field .el-input,
+.om-id3-field .el-textarea { width: 100%; }
+
+.om-id3-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  margin-top: auto;
+  border-top: 1px solid var(--om-border-light);
+}
+.om-id3-status {
+  font-size: 12px;
+  color: var(--om-text-3);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.om-id3-actions > div { display: flex; align-items: center; gap: 8px; flex: none; }
+.om-id3-actions .el-button { margin-left: 0 !important; }
+
+/* ==========================================================================
+   设置对话框
+   ========================================================================== */
+.om-settings-dialog {
+  border-radius: 14px;
+  padding: 0;
+  overflow: hidden;
+}
+.om-settings-dialog .el-dialog__header {
+  padding: 18px 20px 8px;
+  margin-right: 0;
+}
+.om-settings-dialog .el-dialog__title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--om-text);
+}
+.om-settings-dialog .el-dialog__headerbtn { top: 10px; right: 8px; }
+.om-settings-dialog .el-dialog__body { padding: 8px 20px 12px; }
+.om-settings-dialog .el-dialog__footer { padding: 8px 20px 16px; }
+.om-dialog-body { display: flex; flex-direction: column; gap: 2px; }
+.om-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--om-border-light);
+}
+.om-set-info { min-width: 0; }
+.om-set-name { font-size: 13px; font-weight: 600; color: #262B40; line-height: 1.4; }
+.om-set-desc { font-size: 11.5px; color: var(--om-text-3); margin-top: 2px; line-height: 1.5; }
+.om-set-row > .el-switch { flex: none; }
+.om-set-row > .om-set-radios { flex: none; }
+.om-set-radios { display: inline-flex; align-items: center; gap: 14px; flex-wrap: nowrap; }
+.om-set-radios .el-radio { margin-right: 0; height: 28px; }
+.om-set-radios .el-radio__label { font-size: 13px; }
+.om-set-slider { display: flex; align-items: center; gap: 10px; width: 190px; flex: none; }
+.om-set-slider .el-slider { flex: 1; min-width: 0; }
+.om-set-slider .el-slider__runway { margin: 0; }
+.om-set-val {
+  width: 42px;
+  text-align: right;
+  font-size: 12.5px;
+  color: #2A2F45;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.om-dialog-footer { display: flex; justify-content: flex-end; gap: 8px; }
+.om-dialog-footer .el-button { margin-left: 0 !important; }
+
+/* 错误提示气泡 */
+.om-tip {
+  max-width: 380px;
+  white-space: normal !important;
+  word-break: break-word;
+  line-height: 1.55;
+}
+
+/* Element Plus 细节覆盖 */
+.el-select__wrapper { border-radius: 6px; }
+.el-input__wrapper { border-radius: 6px; }
+.el-textarea__inner { border-radius: 6px; font-family: inherit; }
+.el-message { border-radius: 8px; }
+.el-table__body-wrapper .el-scrollbar__bar { z-index: 3; }
+
+/* 主题切换时的平滑过渡（仅背景 / 边框 / 文字色，不改变浅色静态视觉） */
+body, .om-titlebar, .om-sidebar, .om-card {
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+/* ==========================================================================
+   深色主题（<html class="dark">，由 theme.js 切换）
+   - vendor/element-plus-dark.css 已提供 Element Plus 深色基础变量（中性灰 + 默认蓝色主色），
+     这里只覆盖与 OpenMusic 主题色相关的项，并全部对齐到 --om-* 调色板
+   - --el-table-* 变量由 Element Plus 在 .el-table 自身重新声明，故放在上方的
+     .om-table-wrap .el-table 规则中通过 --om-* 变量间接切换
+   ========================================================================== */
+html.dark {
+  /* OpenMusic 调色板 */
+  --om-primary: #6C76F5;
+  --om-primary-hover: #7E87F7;
+  --om-primary-active: #5A64E0;
+  --om-primary-soft: #262A3D;
+  --om-primary-softer: #1F2233;
+  --om-bg: #15161B;
+  --om-card: #1D1F27;
+  --om-border: #2B2E3A;
+  --om-border-light: #262936;
+  --om-text: #E7E9F2;
+  --om-text-2: #B4BACB;
+  --om-text-3: #7C8298;
+  --om-danger: #F26D6D;
+  --om-success: #3FB950;
+  --om-warning: #F0A040;
+  --om-scrollbar: #3A3E4D;
+  --om-scrollbar-hover: #4A4F60;
+  --om-table-head-bg: #20222C;
+  --om-table-head-text: #A9B0C4;
+  --om-table-row-hover: #262A38;
+  --om-table-text: #E7E9F2;
+
+  /* Element Plus 主色：与 --om-primary 对齐（light-N 在深色下为向背景色混合的梯度） */
+  --el-color-primary: var(--om-primary);
+  --el-color-primary-rgb: 108, 118, 245;
+  --el-color-primary-light-3: #545CB7;
+  --el-color-primary-light-5: #454B8E;
+  --el-color-primary-light-7: #353965;
+  --el-color-primary-light-8: var(--om-primary-soft);
+  --el-color-primary-light-9: var(--om-primary-softer);
+  --el-color-primary-dark-2: var(--om-primary-hover);
+  --el-color-success: var(--om-success);
+  --el-color-warning: var(--om-warning);
+  --el-color-danger: var(--om-danger);
+  --el-color-error: var(--om-danger);
+
+  /* Element Plus 中性色：与 --om-* 对齐 */
+  --el-bg-color: var(--om-card);
+  --el-bg-color-page: var(--om-bg);
+  --el-bg-color-overlay: #232630;
+  --el-fill-color-blank: var(--om-card);
+  --el-fill-color-light: #262A38;
+  --el-fill-color: #2B2F3C;
+  --el-fill-color-dark: #323646;
+  --el-fill-color-lighter: #1F212A;
+  --el-fill-color-extra-light: #191B22;
+  --el-text-color-primary: var(--om-text);
+  --el-text-color-regular: #C9CEDC;
+  --el-text-color-secondary: var(--om-text-2);
+  --el-text-color-placeholder: var(--om-text-3);
+  --el-text-color-disabled: #5C6275;
+  --el-border-color: #3A3E4D;
+  --el-border-color-light: var(--om-border);
+  --el-border-color-lighter: var(--om-border-light);
+  --el-border-color-extra-light: #20222C;
+  --el-border-color-dark: #454A5C;
+  --el-border-color-darker: #565C70;
+  --el-mask-color: rgba(21, 22, 27, 0.8);
+  --el-mask-color-extra-light: rgba(21, 22, 27, 0.3);
+}
+
+/* --- 深色：结构色（标题栏 / 侧栏 / 卡片 / 空状态 / 拖拽遮罩） --- */
+html.dark .om-card {
+  border-color: var(--om-border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+html.dark .om-winbtn { color: var(--om-text-2); }
+html.dark .om-winbtn:hover { background: #2A2D38; color: var(--om-text); }
+html.dark .om-nav-item { color: var(--om-text-2); }
+html.dark .om-nav-item:hover { background: #262A38; color: var(--om-text); }
+html.dark .om-sidebar-caption { color: var(--om-text-3); }
+html.dark .om-sidebar-ver { color: #5F6579; }
+html.dark .om-ffmpeg-warn { color: #F2B366; background: #2A2318; }
+html.dark .om-empty { border-color: #343848; background: #181A21; }
+html.dark .om-page.om-dragging .om-empty { background: var(--om-primary-softer); }
+html.dark .om-drop-overlay { background: rgba(108, 118, 245, 0.14); }
+html.dark .om-tip-line { background: #22242E; }
+
+/* --- 深色：表格 --- */
+html.dark .om-table-wrap .el-table__empty-text { color: var(--om-text-3); }
+html.dark .om-table-wrap .el-table .om-row-error td.el-table__cell { background: rgba(229, 72, 77, 0.1); }
+html.dark .om-file-ext { color: var(--om-primary); }
+html.dark .om-status.muted .om-dot { background: #4A4F60; }
+html.dark .om-progress-cell .el-progress__text { color: var(--om-text-3); }
+html.dark .om-progress-cell .el-progress-bar__outer,
+html.dark .om-overall .el-progress-bar__outer { background: #2F3342; }
+html.dark .om-indet { background: #2F3342; }
+html.dark .om-indet::after { background: linear-gradient(90deg, #4A51B8, #6C76F5); }
+
+/* --- 深色：操作按钮 / 提示 --- */
+html.dark .om-act,
+html.dark .om-stats,
+html.dark .om-unit { color: var(--om-text-3); }
+html.dark .om-act:disabled:hover,
+html.dark .om-act.danger:disabled:hover { color: var(--om-text-3); }
+html.dark .om-act.danger:hover { background: rgba(229, 72, 77, 0.14); }
+html.dark .om-hint .om-icon,
+html.dark .om-tip-line .om-icon { color: var(--om-text-3); }
+
+/* --- 深色：ID3 页 --- */
+html.dark .om-id3-item:hover { background: #22242E; }
+html.dark .om-id3-item.active { border-color: rgba(108, 118, 245, 0.35); }
+html.dark .om-id3-item.error { background: rgba(229, 72, 77, 0.1); }
+html.dark .om-id3-item.active .om-id3-item-name { color: var(--om-primary); }
+html.dark .om-tag-warn { color: #F2B366; background: #2A2318; }
+html.dark .om-id3-field label { color: var(--om-text-2); }
+html.dark .om-alert-error { color: #FF9B9F; background: #2A1D22; border-color: #4A2A30; }
+
+/* --- 深色：文字色（浅色下为多个相近的硬编码灰阶，深色统一收敛为三档） --- */
+html.dark .om-titlebar-title,
+html.dark .om-outpath { color: var(--om-text-3); }
+html.dark .om-files-title,
+html.dark .om-empty-title,
+html.dark .om-options-title,
+html.dark .om-file-name,
+html.dark .om-volume-val,
+html.dark .om-stat b,
+html.dark .om-set-name,
+html.dark .om-set-val,
+html.dark .om-id3-item-name,
+html.dark .om-id3-form-name { color: var(--om-text); }
+html.dark .om-opt-label,
+html.dark .om-switch-label,
+html.dark .om-field-label { color: var(--om-text-2); }
+
+/* --- 深色：tooltip（.om-tip）保持深色气泡，避免出现刺眼的浅色块 --- */
+html.dark .om-tip.el-popper.is-dark {
+  --el-popover-bg-color-dark: #2B2E3A;
+  background: #2B2E3A;
+  border-color: #3A3E4D;
+  color: var(--om-text);
+}
+html.dark .om-tip.el-popper.is-dark > .el-popper__arrow::before {
+  background: #2B2E3A;
+  border-color: #3A3E4D;
+}

@@ -1,0 +1,80 @@
+{
+  "name": "openmusic",
+  "productName": "OpenMusic",
+  "version": "1.0.0",
+  "description": "OpenMusic - 开源全能音频格式转换器",
+  "main": "src/main/index.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "smoke": "node scripts/smoke.js",
+    "smoke:id3": "node scripts/smoke-id3-lyric.js",
+    "pack": "electron-builder --win --dir",
+    "dist": "electron-builder --win",
+    "icon": "electron scripts/gen-icon.js",
+    "postinstall": "node scripts/copy-vendor.js"
+  },
+  "build": {
+    "appId": "com.openmusic.app",
+    "productName": "OpenMusic",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "bin",
+        "to": "bin",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "asar": true,
+    "compression": "maximum",
+    "electronDist": "node_modules/electron/dist",
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "OpenMusic",
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-Portable-${version}.${ext}"
+    }
+  },
+  "dependencies": {
+    "iconv-lite": "^0.6.3",
+    "node-id3": "^0.2.6"
+  },
+  "devDependencies": {
+    "electron": "31.7.7",
+    "electron-builder": "^26.18.0",
+    "element-plus": "^2.9.0",
+    "vue": "^3.5.13"
+  }
+}
