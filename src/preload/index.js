@@ -7,6 +7,8 @@
  */
 
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const pathMod = require('path');
+const { pathToFileURL } = require('url');
 
 const api = {
   /** 选择文件 / 文件夹：opts = { mode: 'files'|'folder', kind: 'audio'|'video'|'lyric'|'media' } */
@@ -38,6 +40,22 @@ const api = {
     } catch (_err) {
       return '';
     }
+  },
+
+  /** 本地路径同步转换为 file:// URL（正确编码 #/?/%/中文等特殊字符）；空或异常返回 '' */
+  toFileUrl(p) {
+    try {
+      const s = typeof p === 'string' ? p.trim() : String(p == null ? '' : p).trim();
+      if (!s) return '';
+      return pathToFileURL(pathMod.resolve(s)).href;
+    } catch (_err) {
+      return '';
+    }
+  },
+
+  /** 解析可播放的本地音频 URL（加密格式自动解密至临时目录），返回 Promise<{ok, url?, error?}> */
+  resolvePlayable(p) {
+    return ipcRenderer.invoke('media:resolvePlayable', p);
   },
 
   /** 探测文件信息，返回 ProbeResult */

@@ -23,7 +23,7 @@ const DEFAULT_SETTINGS = (OM_CONST && OM_CONST.DEFAULT_SETTINGS) || {
   outputPath: '',
   createFolder: false,
   deleteSourceFile: false,
-  keepCover: false,
+  keepCover: true,
   channels: -1,
   volumePercent: 100,
   theme: 'light',

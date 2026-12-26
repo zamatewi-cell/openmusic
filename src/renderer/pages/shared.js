@@ -202,6 +202,9 @@
     film: svg('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7.5 5v14M16.5 5v14M3 9.5h4.5M3 14.5h4.5M16.5 9.5H21M16.5 14.5H21"/>'),
     info: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5"/><circle cx="12" cy="8" r="0.9" fill="currentColor" stroke="none"/>'),
     upload: svg('<path d="M12 15.5V4.5M7.5 9L12 4.5 16.5 9"/><path d="M4.5 15v3.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5V15"/>'),
+    play: svg('<path d="M7.4 5.3L18.6 12 7.4 18.7z" fill="currentColor" stroke="none"/>'),
+    pause: svg('<rect x="6.5" y="5" width="3.8" height="14" rx="1.1" fill="currentColor" stroke="none"/><rect x="13.7" y="5" width="3.8" height="14" rx="1.1" fill="currentColor" stroke="none"/>'),
+    volume: svg('<path d="M11 5.2L6.6 9H3.6v6h3L11 18.8V5.2z"/><path d="M15.1 8.8a4.5 4.5 0 0 1 0 6.4"/><path d="M17.9 6a8.5 8.5 0 0 1 0 12"/>'),
   };
 
   OM.winIcons = {
@@ -278,7 +281,8 @@
     const picking = ref(false);
     const currentRow = ref(null);
     const probeQueue = [];
-    let probingNow = false;
+    const MAX_CONCURRENT_PROBES = 4;
+    let activeProbes = 0;
     let dragDepth = 0;
     let askingRedo = false;
 
@@ -318,14 +322,19 @@
     }
 
     function pumpProbe() {
-      if (probingNow) return;
-      probingNow = true;
-      (function loop() {
-        if (!probeQueue.length) { probingNow = false; return; }
+      // 最多同时并发 4 路文件探测，兼顾大列表速度与磁盘 IO 负载
+      while (activeProbes < MAX_CONCURRENT_PROBES && probeQueue.length) {
         const it = probeQueue.shift();
-        if (!it || !items.value.some(function (x) { return x.id === it.id; })) { loop(); return; }
-        Promise.resolve(probeOne(it)).then(loop, loop);
-      })();
+        if (!it || !items.value.some(function (x) { return x.id === it.id; })) continue;
+        activeProbes++;
+        Promise.resolve(probeOne(it)).then(function () {
+          activeProbes = Math.max(0, activeProbes - 1);
+          pumpProbe();
+        }, function () {
+          activeProbes = Math.max(0, activeProbes - 1);
+          pumpProbe();
+        });
+      }
     }
 
     function enqueueProbe(list) {
@@ -541,6 +550,36 @@
       return true;
     }
 
+    // 判断是否为已完成、失败或读取异常的项目（支持一键清理）
+    function isCleanableItem(it) {
+      if (!it) return false;
+      const s = Number(it.status);
+      return s === S.Done || s === S.Failed || !!it.probeError;
+    }
+
+    const cleanableCount = computed(function () {
+      return items.value.filter(isCleanableItem).length;
+    });
+
+    function clearFinished() {
+      if (hasActive()) { toast.warning('有任务正在进行中，请先取消后再清理'); return 0; }
+      const before = items.value.length;
+      const remain = items.value.filter(function (it) { return !isCleanableItem(it); });
+      const removed = before - remain.length;
+      if (!removed) return 0;
+      items.value.splice(0, items.value.length);
+      remain.forEach(function (it) { items.value.push(it); });
+      if (currentRow.value && !items.value.some(function (x) { return x.id === currentRow.value.id; })) {
+        currentRow.value = null;
+      }
+      for (let i = probeQueue.length - 1; i >= 0; i--) {
+        const q = probeQueue[i];
+        if (!q || !items.value.some(function (x) { return x.id === q.id; })) probeQueue.splice(i, 1);
+      }
+      toast.info('已清理 ' + removed + ' 个项目');
+      return removed;
+    }
+
     function collectRunnable() {
       return items.value.filter(function (it) {
         return !it.probing && !it.probeError && Number(it.status) !== S.Done;
@@ -640,6 +679,8 @@
       hasActive: hasActive,
       clearItems: clearItems,
       clearAll: clearAll,
+      cleanableCount: cleanableCount,
+      clearFinished: clearFinished,
       collectRunnable: collectRunnable,
       collectRunnableOrRedo: collectRunnableOrRedo,
       currentRow: currentRow,
@@ -690,6 +731,8 @@
 
     function applyProgress(ev) {
       if (!ev || !ev.id) return;
+      // 忽略不属于当前运行批次的滞后事件，避免状态串扰
+      if (ev.runId && currentRunId && ev.runId !== currentRunId) return;
       const it = findItem(ev.id);
       if (!it) return;
       const st = Number(ev.status);
@@ -882,8 +925,411 @@
   }
 
   // ---------------------------------------------------------------------------
+  // 全局音频试听控制器 OM.player（单例隐藏 Audio 实例）
+  // ---------------------------------------------------------------------------
+  const lyricExtSetGlobal = kindExts('lyric');
+
+  function formatPlayerTime(sec) {
+    const n = Number(sec);
+    if (!isFinite(n) || n <= 0) return '00:00';
+    const total = Math.floor(n);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = function (x) { return String(x).padStart(2, '0'); };
+    return h > 0 ? h + ':' + pad(m) + ':' + pad(s) : pad(m) + ':' + pad(s);
+  }
+
+  let audioEl = null;
+  let loadSeq = 0;
+  let pendingSeekSec = null;
+  let suppressAudioError = false;
+
+  const player = reactive({
+    visible: false,
+    playing: false,
+    loading: false,
+    title: '',
+    ext: '',
+    srcPath: '',
+    outputPath: '',
+    mode: 'source',
+    currentTime: 0,
+    duration: 0,
+    error: '',
+    volume: 100,
+  });
+
+  function ensureAudio() {
+    if (audioEl) return audioEl;
+    if (typeof Audio !== 'function') return null;
+    const el = new Audio();
+    el.preload = 'metadata';
+    el.volume = Math.max(0, Math.min(1, Number(player.volume) / 100));
+
+    el.addEventListener('loadedmetadata', function () {
+      player.duration = isFinite(el.duration) && el.duration > 0 ? el.duration : player.duration;
+      if (pendingSeekSec != null && isFinite(pendingSeekSec) && pendingSeekSec > 0) {
+        const target = player.duration > 0 ? Math.min(pendingSeekSec, Math.max(0, player.duration - 0.1)) : pendingSeekSec;
+        try { el.currentTime = target; } catch (_) {}
+        player.currentTime = target;
+      }
+      pendingSeekSec = null;
+    });
+    el.addEventListener('canplay', function () {
+      player.loading = false;
+    });
+    el.addEventListener('timeupdate', function () {
+      if (isFinite(el.currentTime) && el.currentTime >= 0) player.currentTime = el.currentTime;
+    });
+    el.addEventListener('play', function () {
+      player.playing = true;
+      player.loading = false;
+      player.error = '';
+    });
+    el.addEventListener('pause', function () {
+      player.playing = false;
+    });
+    el.addEventListener('ended', function () {
+      player.playing = false;
+      player.currentTime = player.duration > 0 ? player.duration : 0;
+    });
+    el.addEventListener('error', function () {
+      if (suppressAudioError || !player.visible || !el.getAttribute('src')) return;
+      const msgText = '无法播放该音频，请确认文件未损坏且编码受支持';
+      player.loading = false;
+      player.playing = false;
+      player.error = msgText;
+      toast.error(msgText);
+    });
+    audioEl = el;
+    return el;
+  }
+
+  async function resolveAudioUrl(targetPath) {
+    if (!targetPath) return { ok: false, error: '未找到可播放的文件路径' };
+    const a = api();
+    if (a && typeof a.resolvePlayable === 'function') {
+      try {
+        const r = await a.resolvePlayable(targetPath);
+        if (typeof r === 'string' && r) return { ok: true, url: r };
+        if (r && typeof r === 'object') {
+          if (r.ok && r.url) return { ok: true, url: String(r.url) };
+          if (r.ok === false) return { ok: false, error: r.error ? String(r.error) : '无法解析可播放地址' };
+        }
+      } catch (e) {
+        console.warn('[om] resolvePlayable failed, fallback toFileUrl', e);
+      }
+    }
+    if (a && typeof a.toFileUrl === 'function') {
+      try {
+        const u = a.toFileUrl(targetPath);
+        if (u) return { ok: true, url: String(u) };
+      } catch (_) {}
+    }
+    return { ok: false, error: '本地播放接口不可用' };
+  }
+
+  function resetAudioSrc(el) {
+    if (!el) return;
+    suppressAudioError = true;
+    try { el.pause(); } catch (_) {}
+    try {
+      el.removeAttribute('src');
+      el.load();
+    } catch (_) {}
+    // 下一事件循环恢复错误监听，避免清空 src 触发的异步 error 误报
+    setTimeout(function () { suppressAudioError = false; }, 0);
+  }
+
+  async function loadAndPlay(targetPath, preserveTime) {
+    const seq = ++loadSeq;
+    pendingSeekSec = (preserveTime && preserveTime > 0) ? preserveTime : null;
+    player.loading = true;
+    player.playing = false;
+    player.error = '';
+    player.currentTime = preserveTime > 0 ? preserveTime : 0;
+
+    const el = ensureAudio();
+    if (!el) {
+      player.loading = false;
+      player.error = '当前环境不支持音频试听';
+      toast.error(player.error);
+      return;
+    }
+
+    const res = await resolveAudioUrl(targetPath);
+    if (seq !== loadSeq) return;
+    if (!res.ok || !res.url) {
+      player.loading = false;
+      player.playing = false;
+      player.error = res.error || '无法播放该文件';
+      toast.error(player.error);
+      return;
+    }
+
+    suppressAudioError = false;
+    player.ext = extOf(targetPath) || player.ext;
+    el.volume = Math.max(0, Math.min(1, Number(player.volume) / 100));
+    el.src = res.url;
+    try {
+      const p = el.play();
+      if (p && typeof p.then === 'function') {
+        await p;
+      }
+    } catch (e) {
+      if (seq !== loadSeq) return;
+      player.loading = false;
+      player.playing = false;
+      if (e && e.name !== 'AbortError') {
+        player.error = '音频播放失败：' + (e && e.message ? e.message : String(e));
+        toast.error(player.error);
+      }
+    }
+  }
+
+  player.playItem = function (item, preferOutput) {
+    if (!item) return;
+    const isStr = typeof item === 'string';
+    const srcPath = isStr ? item : (item.path ? String(item.path) : '');
+    const outputPath = isStr
+      ? ''
+      : (item.outputPath ? String(item.outputPath) : ((Array.isArray(item.outputs) && item.outputs[0]) ? String(item.outputs[0]) : ''));
+    let nextMode = 'source';
+    if (preferOutput && outputPath) nextMode = 'output';
+    else if (!srcPath && outputPath) nextMode = 'output';
+    const targetPath = nextMode === 'output' ? outputPath : srcPath;
+    if (!targetPath) {
+      toast.warning('未找到可试听的音频路径');
+      return;
+    }
+
+    // 同一曲目且同一模式再次点击，直接切换暂停/继续
+    if (
+      player.visible &&
+      player.srcPath === srcPath &&
+      player.outputPath === outputPath &&
+      player.mode === nextMode &&
+      !player.error
+    ) {
+      player.toggle();
+      return;
+    }
+
+    player.visible = true;
+    player.srcPath = srcPath;
+    player.outputPath = outputPath;
+    player.mode = nextMode;
+    player.title = (!isStr && item.name) ? String(item.name) : baseOf(targetPath);
+    player.ext = extOf(targetPath) || (!isStr && item.ext ? String(item.ext).toLowerCase() : '');
+    player.duration = (!isStr && Number(item.duration) > 0 && nextMode === 'source') ? Number(item.duration) : 0;
+    loadAndPlay(targetPath, 0);
+  };
+
+  player.toggle = function () {
+    const el = audioEl;
+    const targetPath = player.mode === 'output' ? player.outputPath : player.srcPath;
+    if (!el || !el.getAttribute('src')) {
+      if (targetPath) loadAndPlay(targetPath, 0);
+      return;
+    }
+    if (player.playing) {
+      el.pause();
+      return;
+    }
+    if (player.duration > 0 && el.currentTime >= player.duration - 0.1) {
+      try { el.currentTime = 0; } catch (_) {}
+      player.currentTime = 0;
+    }
+    try {
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(function (e) {
+          if (e && e.name !== 'AbortError') {
+            player.error = '音频播放失败';
+            toast.error(player.error);
+          }
+        });
+      }
+    } catch (_) {}
+  };
+
+  player.seek = function (sec) {
+    const max = player.duration > 0 ? player.duration : 0;
+    let s = Number(sec);
+    if (!isFinite(s) || s < 0) s = 0;
+    if (max > 0) s = Math.min(max, s);
+    player.currentTime = s;
+    if (audioEl && audioEl.getAttribute('src')) {
+      try { audioEl.currentTime = s; } catch (_) {}
+    }
+  };
+
+  player.switchMode = function (mode) {
+    if (mode !== 'source' && mode !== 'output') return;
+    if (mode === player.mode) return;
+    const targetPath = mode === 'output' ? player.outputPath : player.srcPath;
+    if (!targetPath) return;
+    const prevTime = player.currentTime > 0 ? player.currentTime : 0;
+    player.mode = mode;
+    player.ext = extOf(targetPath) || player.ext;
+    loadAndPlay(targetPath, prevTime);
+  };
+
+  player.setVolume = function (v) {
+    const vol = clampInt(v, 0, 100, 100);
+    player.volume = vol;
+    if (audioEl) audioEl.volume = vol / 100;
+  };
+
+  player.close = function () {
+    loadSeq++;
+    pendingSeekSec = null;
+    if (audioEl) resetAudioSrc(audioEl);
+    player.visible = false;
+    player.playing = false;
+    player.loading = false;
+    player.title = '';
+    player.ext = '';
+    player.srcPath = '';
+    player.outputPath = '';
+    player.mode = 'source';
+    player.currentTime = 0;
+    player.duration = 0;
+    player.error = '';
+  };
+
+  OM.player = player;
+
+  // ---------------------------------------------------------------------------
   // 共享组件
   // ---------------------------------------------------------------------------
+  const OmPlayerBar = {
+    name: 'OmPlayerBar',
+    setup: function () {
+      const dragging = ref(false);
+      const dragVal = ref(0);
+
+      const canCompare = computed(function () {
+        return !!(player.srcPath && player.outputPath);
+      });
+      const sliderMax = computed(function () {
+        return player.duration > 0 ? player.duration : 100;
+      });
+      const sliderVal = computed({
+        get: function () {
+          return dragging.value ? dragVal.value : player.currentTime;
+        },
+        set: function (v) {
+          dragging.value = true;
+          dragVal.value = Number(v) || 0;
+        },
+      });
+      const displayTime = computed(function () {
+        return formatPlayerTime(dragging.value ? dragVal.value : player.currentTime);
+      });
+      const displayDuration = computed(function () {
+        return formatPlayerTime(player.duration);
+      });
+      const extLabel = computed(function () {
+        return player.ext ? String(player.ext).toUpperCase() : 'AUDIO';
+      });
+      const activePathTitle = computed(function () {
+        const p = player.mode === 'output' ? player.outputPath : player.srcPath;
+        return p ? (player.title + '\n' + p) : player.title;
+      });
+      const volVal = computed({
+        get: function () { return player.volume; },
+        set: function (v) { player.setVolume(v); },
+      });
+
+      function onSeekCommit(v) {
+        dragging.value = false;
+        player.seek(Number(v) || 0);
+      }
+
+      function onToggle() {
+        player.toggle();
+      }
+
+      function onSwitch(mode) {
+        player.switchMode(mode);
+      }
+
+      function onClose() {
+        dragging.value = false;
+        player.close();
+      }
+
+      return {
+        player: player,
+        canCompare: canCompare,
+        sliderMax: sliderMax,
+        sliderVal: sliderVal,
+        displayTime: displayTime,
+        displayDuration: displayDuration,
+        extLabel: extLabel,
+        activePathTitle: activePathTitle,
+        volVal: volVal,
+        onSeekCommit: onSeekCommit,
+        onToggle: onToggle,
+        onSwitch: onSwitch,
+        onClose: onClose,
+      };
+    },
+    template: `
+      <div v-if="player.visible" class="om-player-bar" role="region" aria-label="音频试听栏">
+        <button
+          type="button"
+          class="om-player-play"
+          :class="{ loading: player.loading }"
+          :title="player.playing ? '暂停' : '播放'"
+          :disabled="player.loading"
+          @click="onToggle"
+        >
+          <om-icon :name="player.playing ? 'pause' : 'play'" :size="15"></om-icon>
+        </button>
+
+        <div class="om-player-meta">
+          <div class="om-player-title-row">
+            <span class="om-player-title" :title="activePathTitle">{{ player.title || '未命名音频' }}</span>
+            <span class="om-file-ext om-player-ext">{{ extLabel }}</span>
+            <el-tooltip v-if="player.error" :content="player.error" placement="top" popper-class="om-tip">
+              <span class="om-player-err">播放失败</span>
+            </el-tooltip>
+          </div>
+          <div class="om-player-progress-row">
+            <span class="om-player-time">{{ displayTime }}</span>
+            <el-slider
+              v-model="sliderVal"
+              class="om-player-slider"
+              :min="0"
+              :max="sliderMax"
+              :step="0.1"
+              :disabled="!(player.duration > 0)"
+              :show-tooltip="false"
+              @change="onSeekCommit"
+            ></el-slider>
+            <span class="om-player-time">{{ displayDuration }}</span>
+          </div>
+        </div>
+
+        <div v-if="canCompare" class="om-player-compare" role="group" aria-label="音质对比">
+          <button type="button" class="om-player-seg" :class="{ active: player.mode === 'source' }" @click="onSwitch('source')">原文件</button>
+          <button type="button" class="om-player-seg" :class="{ active: player.mode === 'output' }" @click="onSwitch('output')">输出文件</button>
+        </div>
+
+        <div class="om-player-vol" title="试听音量">
+          <om-icon name="volume" :size="15" class="om-player-vol-icon"></om-icon>
+          <el-slider v-model="volVal" class="om-player-vol-slider" :min="0" :max="100" :step="1" :show-tooltip="false"></el-slider>
+        </div>
+
+        <button type="button" class="om-act om-player-close" title="关闭试听栏" @click="onClose">
+          <om-icon name="x" :size="14"></om-icon>
+        </button>
+      </div>
+    `,
+  };
   const OmIcon = {
     name: 'OmIcon',
     props: {
@@ -1066,6 +1512,7 @@
       total: { type: Number, default: 0 },
       showRetry: { type: Boolean, default: true },
       showOpen: { type: Boolean, default: true },
+      showPlay: { type: Boolean, default: true },
     },
     emits: ['remove', 'cancel', 'retry', 'open', 'move-up', 'move-down'],
     setup: function (props) {
@@ -1076,18 +1523,37 @@
       const isFailed = computed(function () { return Number(props.item.status) === S.Failed; });
       const isDone = computed(function () { return Number(props.item.status) === S.Done; });
       const isProbeErr = computed(function () { return !!props.item.probeError; });
+      const canPlay = computed(function () {
+        if (!props.showPlay) return false;
+        const it = props.item;
+        if (!it || !it.path || it.probing || it.probeError) return false;
+        const ext = String(it.ext || extOf(it.path) || '').toLowerCase();
+        if (lyricExtSetGlobal.has(ext)) return false;
+        return true;
+      });
+      const isPlayingThis = computed(function () {
+        const it = props.item;
+        if (!it || !player.visible || !player.playing) return false;
+        return player.srcPath === it.path && player.mode === 'source';
+      });
       const canRetry = computed(function () { return (isFailed.value || isProbeErr.value) && !isActive.value; });
       const hasOutput = computed(function () {
         return isDone.value && !!(props.item.outputPath || (props.item.outputs && props.item.outputs.length));
       });
       const canRemove = computed(function () { return !isActive.value || !props.cancellable; });
+      function onPlay() {
+        player.playItem(props.item);
+      }
       return {
         isActive: isActive,
         isFailed: isFailed,
         isProbeErr: isProbeErr,
+        canPlay: canPlay,
+        isPlayingThis: isPlayingThis,
         canRetry: canRetry,
         hasOutput: hasOutput,
         canRemove: canRemove,
+        onPlay: onPlay,
       };
     },
     template: `
@@ -1096,6 +1562,7 @@
           <button type="button" class="om-act" :disabled="running || index === 0" title="上移" @click="$emit('move-up')"><om-icon name="up" :size="14"></om-icon></button>
           <button type="button" class="om-act" :disabled="running || index >= total - 1" title="下移" @click="$emit('move-down')"><om-icon name="down" :size="14"></om-icon></button>
         </template>
+        <button v-if="canPlay" type="button" class="om-act" :class="{ active: isPlayingThis }" :title="isPlayingThis ? '暂停试听' : '试听'" @click="onPlay"><om-icon :name="isPlayingThis ? 'pause' : 'play'" :size="14"></om-icon></button>
         <button v-if="isActive && cancellable" type="button" class="om-act danger" title="取消" @click="$emit('cancel')"><om-icon name="x" :size="14"></om-icon></button>
         <button v-if="canRetry && showRetry" type="button" class="om-act" :disabled="running || item.probing" :title="isProbeErr ? '重新读取' : '重试'" @click="$emit('retry')"><om-icon name="refresh" :size="14"></om-icon></button>
         <button v-if="hasOutput && showOpen" type="button" class="om-act" title="打开所在文件夹" @click="$emit('open')"><om-icon name="folderOpen" :size="14"></om-icon></button>
@@ -1105,6 +1572,7 @@
   };
 
   OM.components.OmIcon = OmIcon;
+  OM.components.OmPlayerBar = OmPlayerBar;
   OM.components.OmOutputDir = OmOutputDir;
   OM.components.OmStatusCell = OmStatusCell;
   OM.components.OmOutputCell = OmOutputCell;
@@ -1120,7 +1588,7 @@
       s = s || {};
       if (keys.outputPath && (force || typeof s.outputPath === 'string')) opts.outputPath = s.outputPath || '';
       if (keys.deleteSourceFile && (force || typeof s.deleteSourceFile === 'boolean')) opts.deleteSourceFile = !!s.deleteSourceFile;
-      if (keys.keepCover && (force || typeof s.keepCover === 'boolean')) opts.keepCover = !!s.keepCover;
+      if (keys.keepCover && typeof s.keepCover === 'boolean') opts.keepCover = !!s.keepCover;
       if (keys.volumePercent && (force || typeof s.volumePercent === 'number')) opts.volumePercent = typeof s.volumePercent === 'number' ? s.volumePercent : 100;
       if (keys.channels && (force || typeof s.channels === 'number')) opts.channels = typeof s.channels === 'number' ? s.channels : -1;
     }
@@ -1161,6 +1629,7 @@
             <div class="om-page-tools">
               <el-button type="primary" @click="pickFiles"><om-icon name="plus" :size="14"></om-icon><span>添加文件</span></el-button>
               <el-button @click="pickFolder"><om-icon name="folderPlus" :size="14"></om-icon><span>添加文件夹</span></el-button>
+              <el-button v-if="cleanableCount" :disabled="running" @click="clearFinished">清理完成/异常</el-button>
               <el-button :disabled="!items.length || running" @click="clearAll"><om-icon name="trash" :size="14"></om-icon><span>清空列表</span></el-button>
             </div>
           </div>
@@ -1207,7 +1676,7 @@
                   <el-table-column label="进度" width="102">
                     <template #default="scope"><om-progress-cell :item="scope.row"></om-progress-cell></template>
                   </el-table-column>
-                  <el-table-column label="操作" width="92">
+                  <el-table-column label="操作" width="114">
                     <template #default="scope">
                       <om-row-actions :item="scope.row" :running="running" @remove="removeItem(scope.row)" @cancel="cancelItem(scope.row)" @retry="retryItem(scope.row)" @open="openItem(scope.row)"></om-row-actions>
                     </template>
@@ -1318,7 +1787,7 @@
           sampleRate: -1,
           channels: -1,
           outputPath: '',
-          keepCover: false,
+          keepCover: true,
           volumePercent: 100,
           deleteSourceFile: false,
         });
@@ -1443,6 +1912,8 @@
           pickFolder: itemsApi.pickFolder,
           removeItem: itemsApi.removeItem,
           clearAll: itemsApi.clearAll,
+          cleanableCount: itemsApi.cleanableCount,
+          clearFinished: itemsApi.clearFinished,
           startAll: startAll,
           retryItem: retryItem,
           cancelItem: cancelItem,

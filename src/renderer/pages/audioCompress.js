@@ -21,6 +21,7 @@
           <div class="om-page-tools">
             <el-button type="primary" @click="pickFiles"><om-icon name="plus" :size="14"></om-icon><span>添加文件</span></el-button>
             <el-button @click="pickFolder"><om-icon name="folderPlus" :size="14"></om-icon><span>添加文件夹</span></el-button>
+            <el-button v-if="cleanableCount" :disabled="running" @click="clearFinished">清理完成/异常</el-button>
             <el-button :disabled="!items.length || running" @click="clearAll"><om-icon name="trash" :size="14"></om-icon><span>清空列表</span></el-button>
           </div>
         </div>
@@ -283,6 +284,7 @@
         allDone: itemsApi.allDone,
         failedCount: itemsApi.failedCount,
         activeCount: itemsApi.activeCount,
+        cleanableCount: itemsApi.cleanableCount,
         overall: itemsApi.overall,
         overallStatus: itemsApi.overallStatus,
         running: runner.running,
@@ -297,6 +299,7 @@
         pickFiles: itemsApi.pickFiles,
         pickFolder: itemsApi.pickFolder,
         removeItem: itemsApi.removeItem,
+        clearFinished: itemsApi.clearFinished,
         clearAll: itemsApi.clearAll,
         startAll: startAll,
         retryItem: retryItem,

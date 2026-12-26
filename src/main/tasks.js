@@ -25,11 +25,13 @@
  */
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const CONST = require('../shared/constants.js');
 const ff = require('./ffmpeg.js');
+const decrypt = require('./decrypt.js');
 
 const STATUS = ff.STATUS || (CONST && CONST.STATUS) || { Idle: 0, Pending: 1, Converting: 2, Done: 3, Failed: 4, Cancelling: 5 };
 const TASK_TYPES = ['convert', 'video2audio', 'compress', 'split', 'merge'];
@@ -103,6 +105,18 @@ function fileSize(p) {
 
 function newRunId() {
   return 'run-' + Date.now().toString(36) + '-' + crypto.randomBytes(6).toString('hex');
+}
+
+/** 某项处理结束（成功/失败/取消）后立即清理它的解密临时目录，避免大批量转换时临时文件堆积 */
+function dropItemTemp(ctx, itemPath) {
+  if (!ctx || !ctx.tempDirByPath) return;
+  const key = String(itemPath == null ? '' : itemPath);
+  const dir = ctx.tempDirByPath.get(key);
+  if (!dir) return;
+  ctx.tempDirByPath.delete(key);
+  const idx = ctx.tempDirs.indexOf(dir);
+  if (idx >= 0) ctx.tempDirs.splice(idx, 1);
+  decrypt.removeTempDir(dir);
 }
 
 function parseTimeString(val) {
@@ -228,8 +242,10 @@ class TaskRunner {
       emit: emitFn,
       cancelledAll: false,
       cancelledIds: new Set(),
-      currentProcess: null,
+      activeProcs: new Set(),
       finalized: new Set(),
+      tempDirs: [], // 加密格式解密生成的临时目录，任务结束时兜底清理
+      tempDirByPath: new Map(), // 原文件路径 -> 解密临时目录（每项处理完立即释放）
       successCount: 0,
       failCount: 0,
       cancelCount: 0,
@@ -279,16 +295,27 @@ class TaskRunner {
         ctx.cancelledIds.add(id);
         ctx.cancelledIds.add(String(id));
       }
-      const cur = ctx.currentProcess;
-      if (cur) {
-        const matchProc = isAll || cur.itemIds.some((x) => x === id || String(x) === String(id));
+      const runningIds = new Set();
+      for (const proc of Array.from(ctx.activeProcs)) {
+        for (const x of proc.itemIds || []) runningIds.add(String(x));
+        const matchProc = isAll || (proc.itemIds || []).some((x) => x === id || String(x) === String(id));
         if (matchProc) {
-          cur.cancelled = true;
+          proc.cancelled = true;
           try {
-            if (typeof cur.kill === 'function') cur.kill();
+            if (typeof proc.kill === 'function') proc.kill();
           } catch (e) {
             /* ignore */
           }
+        }
+      }
+      // 排队态即时取消结算：未在运行且未终结的项立即推送 status: 4（已取消）
+      for (const it of ctx.items) {
+        const key = String(it.id);
+        const matchItem = isAll || it.id === id || key === String(id);
+        if (!matchItem) continue;
+        if (runningIds.has(key) || ctx.finalized.has(key)) continue;
+        if (ctx.type !== 'merge' || isAll) {
+          this._fail(ctx, it.id, { cancelled: true, progress: 0 });
         }
       }
     }
@@ -307,14 +334,19 @@ class TaskRunner {
     const waiting = [];
     for (const ctx of runs) {
       ctx.cancelledAll = true;
-      const cur = ctx.currentProcess;
-      if (!cur) continue;
-      cur.cancelled = true;
-      waiting.push(new Promise((resolve) => { cur.onExit = resolve; }));
-      try {
-        if (typeof cur.kill === 'function') cur.kill();
-      } catch (e) {
-        /* ignore */
+      for (const proc of Array.from(ctx.activeProcs)) {
+        proc.cancelled = true;
+        waiting.push(
+          new Promise((resolve) => {
+            if (!Array.isArray(proc.exitWaiters)) proc.exitWaiters = [];
+            proc.exitWaiters.push(resolve);
+          })
+        );
+        try {
+          if (typeof proc.kill === 'function') proc.kill();
+        } catch (e) {
+          /* ignore */
+        }
       }
     }
     return Promise.all(waiting).then(() => undefined);
@@ -330,7 +362,7 @@ class TaskRunner {
   // -------------------------------------------------------------------------
   _emit(ctx, ev) {
     try {
-      ctx.emit(Object.assign({ taskType: ctx.type }, ev));
+      ctx.emit(Object.assign({ taskType: ctx.type, runId: ctx.runId }, ev));
     } catch (e) {
       /* 回调异常不影响任务 */
     }
@@ -344,6 +376,8 @@ class TaskRunner {
   }
 
   _fail(ctx, itemId, info) {
+    const key = String(itemId);
+    if (ctx.finalized.has(key)) return;
     const i = info || {};
     const cancelled = !!i.cancelled;
     const message = cancelled ? '已取消' : String(i.message || '处理失败');
@@ -363,6 +397,8 @@ class TaskRunner {
   }
 
   _succeed(ctx, itemId, result) {
+    const key = String(itemId);
+    if (ctx.finalized.has(key)) return;
     ctx.successCount++;
     this._finalize(ctx, itemId, {
       id: itemId,
@@ -400,17 +436,20 @@ class TaskRunner {
       let child = null;
       let killed = false;
 
-      const proc = { itemIds, child: null, cancelled: false, kill: null };
+      const proc = { itemIds, child: null, cancelled: false, kill: null, exitWaiters: [] };
 
       const finish = (result) => {
         if (settled) return;
         settled = true;
-        if (ctx.currentProcess === proc) ctx.currentProcess = null;
+        ctx.activeProcs.delete(proc);
         resolve(result);
-        if (typeof proc.onExit === 'function') {
-          const cb = proc.onExit;
-          proc.onExit = null;
-          cb();
+        const waiters = proc.exitWaiters.splice(0);
+        for (const cb of waiters) {
+          try {
+            cb();
+          } catch (e) {
+            /* ignore */
+          }
         }
       };
 
@@ -436,7 +475,7 @@ class TaskRunner {
       };
       proc.kill = doKill;
 
-      ctx.currentProcess = proc;
+      ctx.activeProcs.add(proc);
 
       try {
         child = spawn(ff.FFMPEG, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -536,6 +575,9 @@ class TaskRunner {
         if (!ctx.finalized.has(String(it.id))) this._fail(ctx, it.id, { message: msg, detail: '', progress: 0 });
       }
       return { ok: false, error: msg };
+    } finally {
+      const dirs = Array.isArray(ctx.tempDirs) ? ctx.tempDirs.splice(0) : [];
+      for (const d of dirs) decrypt.removeTempDir(d);
     }
   }
 
@@ -549,9 +591,44 @@ class TaskRunner {
       return { ok: false, error: '任务已取消' };
     }
 
-    // 1) 探测所有输入（有限并发）
+    // 1) 探测所有输入（有限并发）；平台加密格式先解密到临时文件再探测，
+    //    探测结果带上 decodedPath，后续 buildTaskArgs 会把它作为 ffmpeg 输入（输出命名仍用原文件名）
     const probeCache = new Map();
     await mapLimit(items, 4, async (it) => {
+      const ext = ff.extOf(it.path);
+      if (decrypt.isDecryptableExt(ext)) {
+        const dec = decrypt.decryptToTempFile(it.path);
+        if (!dec.ok) {
+          probeCache.set(it.path, {
+            ok: false,
+            path: it.path,
+            name: path.basename(it.path || ''),
+            ext,
+            size: 0,
+            error: '加密文件解密失败：' + (dec.error || '未知原因'),
+          });
+          return;
+        }
+        ctx.tempDirs.push(dec.dir);
+        ctx.tempDirByPath.set(it.path, dec.dir);
+        let pr;
+        try {
+          pr = await ff.probeFile(dec.path);
+        } catch (e) {
+          pr = { ok: false, path: it.path, error: '无法解析文件：' + (e && e.message ? e.message : String(e)) };
+        }
+        pr.decodedPath = dec.path;
+        pr.path = it.path;
+        pr.name = path.basename(it.path || '');
+        pr.ext = ext;
+        try {
+          pr.size = fs.statSync(it.path).size;
+        } catch (e) {
+          /* ignore */
+        }
+        probeCache.set(it.path, pr);
+        return;
+      }
       let pr;
       try {
         pr = await ff.probeFile(it.path);
@@ -577,21 +654,81 @@ class TaskRunner {
       return { ok: false, error: err };
     }
 
-    // 3) 顺序执行（同一时间仅一个 ffmpeg 子进程）
+    // 3) 执行计划（解密临时目录使用引用计数；无 merge 时按多核并发度并行执行）
     const groups = Array.isArray(plan.groups) ? plan.groups : [];
+    const tempRefCounts = new Map();
+    const incTempRef = (p) => {
+      if (!p) return;
+      const k = String(p);
+      tempRefCounts.set(k, (tempRefCounts.get(k) || 0) + 1);
+    };
+    const groupInputPaths = (group) => {
+      const paths = [];
+      const seen = new Set();
+      const add = (p) => {
+        if (!p) return;
+        const k = String(p);
+        if (seen.has(k)) return;
+        seen.add(k);
+        paths.push(k);
+      };
+      if (group.kind === 'merge') {
+        const its = Array.isArray(group.items) ? group.items : [];
+        for (const it of its) add(it && it.path);
+        add(group.inputPath);
+      } else {
+        add(group.inputPath);
+      }
+      return paths;
+    };
     for (const group of groups) {
       if (!group) continue;
-      if (group.kind === 'merge') {
-        await this._runMerge(ctx, group);
-        continue;
+      for (const p of groupInputPaths(group)) incTempRef(p);
+    }
+    const cleanupGroupTemp = (group) => {
+      if (!group) return;
+      for (const p of groupInputPaths(group)) {
+        if (!tempRefCounts.has(p)) {
+          dropItemTemp(ctx, p);
+          continue;
+        }
+        const left = tempRefCounts.get(p) - 1;
+        if (left <= 0) {
+          tempRefCounts.delete(p);
+          dropItemTemp(ctx, p);
+        } else {
+          tempRefCounts.set(p, left);
+        }
       }
-      if (isItemCancelled(ctx, group.itemId)) {
-        this._fail(ctx, group.itemId, { cancelled: true, progress: 0 });
-        continue;
+    };
+
+    const runGroup = async (group) => {
+      if (!group) return;
+      try {
+        if (group.kind === 'merge') {
+          await this._runMerge(ctx, group);
+          return;
+        }
+        if (isItemCancelled(ctx, group.itemId)) {
+          this._fail(ctx, group.itemId, { cancelled: true, progress: 0 });
+          return;
+        }
+        if (group.kind === 'error') this._fail(ctx, group.itemId, { message: group.error, detail: '', progress: 0 });
+        else if (group.kind === 'split') await this._runSplit(ctx, group);
+        else await this._runEncode(ctx, group);
+      } finally {
+        cleanupGroupTemp(group);
       }
-      if (group.kind === 'error') this._fail(ctx, group.itemId, { message: group.error, detail: '', progress: 0 });
-      else if (group.kind === 'split') await this._runSplit(ctx, group);
-      else await this._runEncode(ctx, group);
+    };
+
+    const hasMerge = groups.some((g) => g && g.kind === 'merge');
+    if (hasMerge) {
+      for (const group of groups) {
+        await runGroup(group);
+      }
+    } else {
+      const conc = Math.max(1, Math.min(4, Math.floor(((os.cpus() && os.cpus().length) || 2) / 2)));
+      await mapLimit(groups, conc, runGroup);
     }
 
     if (ctx.failCount === 0) return { ok: true };
@@ -692,17 +829,28 @@ class TaskRunner {
         cancelled = true;
         break;
       }
-      const res = await this._runFfmpeg(ctx, part.args, {
+      const onPartProgress = (pct) => {
+        let overall;
+        if (total > 0) overall = ((part.start + (part.length * pct) / 100) / total) * 100;
+        else overall = ((i + pct / 100) / Math.max(1, parts.length)) * 100;
+        emitPct(Math.max(0, Math.min(99, Math.floor(overall))));
+      };
+      let res = await this._runFfmpeg(ctx, part.args, {
         itemIds: [itemId],
         duration: part.length,
         format: group.format,
-        onProgress: (pct) => {
-          let overall;
-          if (total > 0) overall = ((part.start + (part.length * pct) / 100) / total) * 100;
-          else overall = ((i + pct / 100) / Math.max(1, parts.length)) * 100;
-          emitPct(Math.max(0, Math.min(99, Math.floor(overall))));
-        },
+        onProgress: onPartProgress,
       });
+      // 无损快切失败（非取消）且存在重编码回退参数时，清理半成品并自动重试
+      if (!res.ok && !res.cancelled && part.fallbackArgs) {
+        safeUnlink(part.outputPath);
+        res = await this._runFfmpeg(ctx, part.fallbackArgs, {
+          itemIds: [itemId],
+          duration: part.length,
+          format: group.format,
+          onProgress: onPartProgress,
+        });
+      }
       if (res.cancelled) {
         safeUnlink(part.outputPath);
         cancelled = true;

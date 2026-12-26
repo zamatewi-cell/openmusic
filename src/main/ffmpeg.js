@@ -22,6 +22,7 @@ const fsp = fs.promises;
 const path = require('path');
 const { execFile } = require('child_process');
 const CONST = require('../shared/constants.js');
+const decrypt = require('./decrypt.js');
 
 // ---------------------------------------------------------------------------
 // 可执行文件路径
@@ -487,6 +488,34 @@ async function probeFile(filePath) {
       res.error = '文件为空（0 字节）';
       return res;
     }
+    if (decrypt.isDecryptableExt(res.ext)) {
+      // 平台加密格式：先解密到临时文件再探测，探测完立即清理
+      const dec = decrypt.decryptToTempFile(res.path);
+      if (!dec.ok) {
+        res.error = '加密文件解密失败：' + (dec.error || '未知原因');
+        return res;
+      }
+      try {
+        const run = await runFfprobe(dec.path);
+        if (!run.ok) {
+          res.error = run.error;
+          return res;
+        }
+        let data;
+        try {
+          data = JSON.parse(run.stdout || '{}');
+        } catch (e) {
+          res.error = '解析媒体信息失败';
+          return res;
+        }
+        applyProbeData(res, data);
+        res.size = st.size;
+        res.decrypted = true;
+        return res;
+      } finally {
+        decrypt.removeTempDir(dec.dir);
+      }
+    }
     if (isEncryptedExt(res.ext)) {
       res.error = '不支持的加密或专有格式（.' + res.ext + '），无法解析该文件';
       return res;
@@ -544,6 +573,13 @@ function buildEncodeArgs(spec) {
     args.push('-map', '0:a:0', '-vn');
   } else {
     args.push('-map', '0:a:0');
+  }
+
+  // ---- 元数据映射（跨容器保留标签；ogg/opus 流级标签显式写入全局标签）----
+  args.push('-map_metadata', '0');
+  const inExt = extOf(s.inputPath);
+  if ((inExt === 'ogg' || inExt === 'opus') && format !== 'ogg' && format !== 'opus') {
+    args.push('-map_metadata:g', '0:s:a:0');
   }
 
   // ---- 编码器 / 码率 ----
@@ -677,7 +713,8 @@ function buildSplitGroup(itemId, inputPath, probe, opts, reserved) {
   if (!(duration > 0)) return fail('无法确定音频时长，无法分割');
 
   const MAX_PARTS = 2000;
-  const mode = String(opts.splitMode || '').toLowerCase() === 'count' ? 'count' : 'duration';
+  const rawMode = String(opts.splitMode || '').toLowerCase();
+  const mode = rawMode === 'count' ? 'count' : rawMode === 'range' ? 'range' : 'duration';
   const ranges = [];
   if (mode === 'count') {
     const n = Math.floor(Number(opts.splitCount));
@@ -689,6 +726,14 @@ function buildSplitGroup(itemId, inputPath, probe, opts, reserved) {
       const len = i === n - 1 ? duration - start : seg;
       if (len > 1e-4) ranges.push({ start, length: len });
     }
+  } else if (mode === 'range') {
+    const start = Math.max(0, Number(opts.splitStart) || 0);
+    const rawEnd = Number(opts.splitEnd);
+    const end = isFinite(rawEnd) && rawEnd > 0 ? Math.min(duration, rawEnd) : duration;
+    if (start >= duration || !(end > start + 0.05)) {
+      return fail('裁剪时间区间无效（结束时间需大于开始时间且在音频总时长内）');
+    }
+    ranges.push({ start, length: end - start });
   } else {
     const seg = Number(opts.splitDuration);
     if (!isFinite(seg) || !(seg > 0)) return fail('每段时长无效（必须大于 0 秒）');
@@ -702,7 +747,7 @@ function buildSplitGroup(itemId, inputPath, probe, opts, reserved) {
   }
   if (!ranges.length) return fail('分割参数未产生任何输出片段');
 
-  // 输出目录 / 命名：<base>_part1.<ext>…；整组统一防冲突（a (1)_part1…）
+  // 输出目录 / 命名：range 模式 <base>_clip.<ext>；其余 <base>_part1.<ext>…；整组统一防冲突
   const dir = resolveOutputDir(inputPath, opts);
   try {
     ensureDir(dir);
@@ -715,7 +760,10 @@ function buildSplitGroup(itemId, inputPath, probe, opts, reserved) {
   let targets = null;
   for (let k = 0; k < 10000; k++) {
     const stem = k === 0 ? srcBase : srcBase + ' (' + k + ')';
-    const cand = ranges.map((_, i) => path.join(dir, stem + '_part' + (i + 1) + '.' + fmt));
+    const cand =
+      mode === 'range'
+        ? [path.join(dir, stem + '_clip.' + fmt)]
+        : ranges.map((_, i) => path.join(dir, stem + '_part' + (i + 1) + '.' + fmt));
     if (cand.every((p) => isFreePath(p, avoid))) {
       targets = cand;
       break;
@@ -726,10 +774,16 @@ function buildSplitGroup(itemId, inputPath, probe, opts, reserved) {
 
   const parts = [];
   try {
+    // 加密格式使用解密后的临时文件作为 ffmpeg 输入，输出命名仍沿用原文件名
+    const mediaPath = (probe && probe.decodedPath) || inputPath;
+    const sr = Math.round(Number(opts.sampleRate) || 0);
+    const ch = Math.round(Number(opts.channels) || 0);
+    const vol = normalizeVolume(opts.volumePercent);
+    const canStreamCopy = opts.splitCopy === true && extOf(mediaPath) === fmt && !(sr > 0) && !(ch > 0) && vol === null;
     for (let i = 0; i < ranges.length; i++) {
       const r = ranges[i];
-      const args = buildSplitPartArgs({
-        inputPath,
+      const encodeArgs = buildSplitPartArgs({
+        inputPath: mediaPath,
         outputPath: targets[i],
         format: fmt,
         quality: opts.quality,
@@ -739,7 +793,32 @@ function buildSplitGroup(itemId, inputPath, probe, opts, reserved) {
         start: r.start,
         length: r.length,
       });
-      parts.push({ outputPath: targets[i], args, start: r.start, length: r.length });
+      if (canStreamCopy) {
+        const copyArgs = [
+          '-hide_banner',
+          '-nostdin',
+          '-y',
+          '-progress',
+          'pipe:1',
+          '-nostats',
+          '-ss',
+          fmtSeconds(r.start),
+          '-i',
+          mediaPath,
+          '-t',
+          fmtSeconds(r.length),
+          '-map',
+          '0:a:0',
+          '-vn',
+          '-c:a',
+          'copy',
+          ...(info.muxer || []),
+          targets[i],
+        ];
+        parts.push({ outputPath: targets[i], args: copyArgs, fallbackArgs: encodeArgs, start: r.start, length: r.length });
+      } else {
+        parts.push({ outputPath: targets[i], args: encodeArgs, start: r.start, length: r.length });
+      }
     }
   } catch (e) {
     return fail(e && e.message ? e.message : String(e));
@@ -818,7 +897,7 @@ function buildMergePlan(list, opts, getProbe, resolver) {
   }
 
   const inputs = paths.map((p, i) => ({
-    path: p,
+    path: probes[i].decodedPath || p,
     sampleRate: probes[i].sampleRate,
     channels: probes[i].channels,
     duration: probes[i].duration,
@@ -972,7 +1051,7 @@ function buildTaskArgs(type, items, options, probeCache, outputResolver) {
     }
 
     const spec = {
-      inputPath,
+      inputPath: probe.decodedPath || inputPath, // 加密格式：输入为解密后的临时文件
       outputPath: targetPath,
       format: fmt,
       quality: opts.quality,

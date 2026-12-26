@@ -19,6 +19,7 @@
           <div class="om-page-tools">
             <el-button type="primary" @click="pickFiles"><om-icon name="plus" :size="14"></om-icon><span>添加文件</span></el-button>
             <el-button @click="pickFolder"><om-icon name="folderPlus" :size="14"></om-icon><span>添加文件夹</span></el-button>
+            <el-button v-if="cleanableCount" :disabled="running" @click="clearFinished">清理完成/异常</el-button>
             <el-button :disabled="!items.length || running" @click="clearAll"><om-icon name="trash" :size="14"></om-icon><span>清空列表</span></el-button>
           </div>
         </div>
@@ -86,9 +87,14 @@
 
               <om-output-dir v-model="opts.outputPath" label="输出目录"></om-output-dir>
 
+              <div class="om-switch-row">
+                <span class="om-switch-label">附带 KRC 翻译歌词</span>
+                <el-switch v-model="opts.includeTranslation"></el-switch>
+              </div>
+
               <div class="om-tip-line">
                 <om-icon name="info" :size="13"></om-icon>
-                <span>KRC / QRC 会自动解密并还原时间轴，TRC 会提取时间标签；输出文件名为「原文件名.lrc」，重名时自动追加序号。</span>
+                <span>KRC / QRC 会自动解密并还原时间轴，TRC 会提取时间标签；开启「附带 KRC 翻译歌词」后将同时输出译文；重名时自动追加序号。</span>
               </div>
             </div>
           </div>
@@ -127,6 +133,7 @@
       const opts = reactive({
         codedFormat: 1,
         outputPath: '',
+        includeTranslation: false,
       });
       OM.syncOptionWithSettings(opts, { outputPath: true });
 
@@ -173,6 +180,7 @@
             codedFormat: fmt,
             outputPath: opts.outputPath || '',
             createFolder: !!(OM.state.settings && OM.state.settings.createFolder),
+            includeTranslation: !!opts.includeTranslation,
           });
           if (Array.isArray(r)) results = r;
           else fatal = '未返回转换结果';
@@ -247,6 +255,7 @@
         allDone: itemsApi.allDone,
         failedCount: itemsApi.failedCount,
         activeCount: itemsApi.activeCount,
+        cleanableCount: itemsApi.cleanableCount,
         overall: itemsApi.overall,
         overallStatus: itemsApi.overallStatus,
         running: running,
@@ -261,6 +270,7 @@
         pickFiles: itemsApi.pickFiles,
         pickFolder: itemsApi.pickFolder,
         removeItem: removeItem,
+        clearFinished: itemsApi.clearFinished,
         clearAll: clearAll,
         retryItem: retryItem,
         openItem: openItem,

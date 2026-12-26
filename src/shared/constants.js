@@ -78,24 +78,35 @@
     { label: '与原音频一致', value: -1 },
   ];
 
-  // 可导入音频（含常见平台加密格式扩展名）
+  // 可导入音频（常规格式 + 已支持解密的平台加密格式）
   const AUDIO_EXTS = [
+    // 常规音频
     'mp3', 'wav', 'ogg', 'flac', 'mp2', 'm4a', 'm4r', 'ac3', 'amr', 'wma', 'aiff', 'aifc',
-    'caf', 'aac', 'ape', 'mmf', 'wv', 'au', 'voc', '3gpp', 'mka', 'mgg', 'mgg0', 'mgg1',
-    'mflac', 'mflac0', 'qmcflac', 'qmcogg', 'tkm', 'ncm', 'kwm', 'kgm', 'kgma', 'awb', 'm4b',
-    'dff', 'dsd', 'dsf', 'dst', 'sacd', 'cda', 'vms', 'kya', 'vpr', 'mggl', 'mpga', 'aif',
-    'x2m', 'x3m', 'xm', 'mg3d', 'mid', 'oggl', 'oggh', 'silk', 'aud', 'slk', 'kgtemp', 'kg!',
-    's48', 'nrg', '3ga', 'acc', 'dts', 'mdl', 'kgg', 'dab', 'oga', 'qmc0', 'qmc2', 'qmc3',
-    'bkcmp3', 'bkcflac', 'xmflac', 'xmm4a', 'xmmp3', 'xmwav', 'xmape', 'bnl', 'ap4', 'uc',
-    'flac!', 'weba', 'mmp4', 'qy2', 'qy3', 'opus',
+    'caf', 'aac', 'ape', 'mmf', 'wv', 'au', 'voc', '3gpp', '3ga', 'mka', 'awb', 'm4b',
+    'dff', 'dsf', 'dst', 'dts', 'oga', 'opus', 'mpga', 'aif', 'weba',
+    // 酷狗（kgm/kgma 内嵌密钥；kgg 读本机酷狗数据库；vpr 旧版）
+    'kgm', 'kgma', 'kgg', 'vpr',
+    // 网易云（ncm；uc 为缓存文件）
+    'ncm', 'uc',
+    // 酷我
+    'kwm',
+    // 虾米 / 喜马拉雅（.xm 按文件头自动区分）
+    'xm', 'x2m', 'x3m',
+    // 咪咕
+    'mg3d',
+    // QQ 音乐（qmc 系列 / mflac / mgg / tkm / bkc / mmp4 / tm 系列）
+    'qmc0', 'qmc2', 'qmc3', 'qmc4', 'qmc6', 'qmc8', 'qmcflac', 'qmcogg',
+    'mgg', 'mgg0', 'mgg1', 'mggl', 'mflac', 'mflac0', 'mmp4',
+    'tkm', 'bkcmp3', 'bkcm4a', 'bkcflac', 'bkcwav', 'bkcape', 'bkcogg', 'bkcwma',
+    'tm0', 'tm2', 'tm3', 'tm6',
   ];
 
-  // 可导入视频
+  // 可导入视频（常规封装格式）
   const VIDEO_EXTS = [
-    'qsv', 'kux', 'qlv', 'ifox', 'mtv', 'webm', 'f4v', 'ogv', 'avi', 'flv', 'mkv', 'mov',
+    'mtv', 'webm', 'f4v', 'ogv', 'avi', 'flv', 'mkv', 'mov',
     'mp4', 'mpg', 'mpeg', 'ps', 'rmvb', 'vob', 'wmv', 'wtv', 'rm', 'asf', 'm4v', 'm2v',
     'm2ts', 'mts', 'm2t', 'ts', 'dv', 'mxf', 'm4s', '3gp', '3gpp', 'dat', 'dav', 'mod',
-    'vdat', 'ykv', 'lrv', 'smv', 'trp', 'swf', 'bin',
+    'lrv', 'trp', 'swf',
   ];
 
   // 歌词
@@ -105,7 +116,7 @@
     outputPath: '',
     createFolder: false,
     deleteSourceFile: false,
-    keepCover: false,
+    keepCover: true,
     channels: -1,
     volumePercent: 100,
     theme: 'light', // 'light' | 'dark' | 'system'

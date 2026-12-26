@@ -48,10 +48,9 @@ const DEFAULT_SETTINGS_FALLBACK = {
   outputPath: '',
   createFolder: false,
   deleteSourceFile: false,
-  keepCover: false,
+  keepCover: true,
   channels: -1,
   volumePercent: 100,
-  unifyVolume: { selected: false, value: 90 },
 };
 
 class SkipError extends Error {
@@ -1149,6 +1148,68 @@ async function testSplit() {
     return `2 片 [${durs.map((d) => d.toFixed(2)).join('+')}]s`;
   });
 
+  await suite.sub('splitMode:range (0.5s~2.0s)', async () => {
+    const srcDir = freshDir(base, 'range_src');
+    const src = path.join(srcDir, 'sine2.wav');
+    fs.copyFileSync(needFixture('sine2.wav'), src);
+    const outDir = freshDir(base, 'range_out');
+    const id = nextId('spl');
+    const run = await runTask(
+      {
+        type: 'split',
+        items: [{ id, path: src }],
+        options: { outputPath: outDir, format: '', splitMode: 'range', splitStart: 0.5, splitEnd: 2.0 },
+      },
+      { api }
+    );
+    const chk = checkSuccess(run, id, 'split:range');
+    const clipPath = pickSingleOutput(chk.evs, 'split:range', outDir);
+    assertOutputFile(clipPath, 'split:range');
+    assert(samePath(path.dirname(clipPath), outDir), `split:range 输出应位于 ${outDir}，实际 ${clipPath}`);
+    assert(
+      /^sine2_clip\.wav$/i.test(path.basename(clipPath)),
+      `split:range 命名应为 sine2_clip.wav，实际 ${path.basename(clipPath)}`
+    );
+    const mi = mediaInfo(clipPath);
+    assertNear(mi.duration, 1.5, 0.4, 'split:range 裁剪时长');
+    return `${path.basename(clipPath)} ${mi.duration.toFixed(2)}s`;
+  });
+
+  await suite.sub('splitCopy:true (同格式无损快切)', async () => {
+    const srcDir = freshDir(base, 'copy_src');
+    const src = path.join(srcDir, 'sine.mp3');
+    fs.copyFileSync(needFixture('sine.mp3'), src);
+    const outDir = freshDir(base, 'copy_out');
+    const id = nextId('spl');
+    const run = await runTask(
+      {
+        type: 'split',
+        items: [{ id, path: src }],
+        options: {
+          outputPath: outDir,
+          format: '',
+          splitMode: 'range',
+          splitStart: 0.5,
+          splitEnd: 2.0,
+          splitCopy: true,
+        },
+      },
+      { api }
+    );
+    const chk = checkSuccess(run, id, 'split:copy');
+    const clipPath = pickSingleOutput(chk.evs, 'split:copy', outDir);
+    assertOutputFile(clipPath, 'split:copy');
+    assert(samePath(path.dirname(clipPath), outDir), `split:copy 输出应位于 ${outDir}，实际 ${clipPath}`);
+    assert(
+      /^sine_clip\.mp3$/i.test(path.basename(clipPath)),
+      `split:copy 命名应为 sine_clip.mp3，实际 ${path.basename(clipPath)}`
+    );
+    const mi = mediaInfo(clipPath);
+    assert(mi.codec === 'mp3', `split:copy 编码应保持 mp3，实际 ${mi.codec}`);
+    assertNear(mi.duration, 1.5, 0.5, 'split:copy 无损快切时长');
+    return `${path.basename(clipPath)} ${mi.duration.toFixed(2)}s`;
+  });
+
   return suite.result();
 }
 
@@ -1387,6 +1448,15 @@ const LRC_SAMPLE = [
 
 const LYRIC_LINES = '[0,800]第一句歌词\n[1500,1000]第二句歌词';
 
+const KRC1_KEY = Buffer.from([0x40, 0x47, 0x61, 0x77, 0x5E, 0x32, 0x74, 0x47, 0x51, 0x36, 0x31, 0x2D, 0xCE, 0xD2, 0x6E, 0x69]);
+
+function krc1Encrypt(text) {
+  const comp = zlib.deflateSync(Buffer.from(text, 'utf8'));
+  const xored = Buffer.alloc(comp.length);
+  for (let i = 0; i < comp.length; i++) xored[i] = comp[i] ^ KRC1_KEY[i % KRC1_KEY.length];
+  return Buffer.concat([Buffer.from('krc1', 'ascii'), xored]);
+}
+
 function krcEncrypt(xmlText) {
   const key = Buffer.from([0x40, 0x47, 0x49, 0x46]);
   const comp = zlib.deflateSync(Buffer.from(xmlText, 'utf8'));
@@ -1594,6 +1664,67 @@ async function testLyric() {
     );
   });
 
+  await suite.sub('krcToLrc(buf) 真实 krc1 魔数 + 16 字节密钥', async () => {
+    assert(typeof fnKrc === 'function', `lyric.js 未导出 krcToLrc`);
+    const rawText = [
+      '[id:$12345678]',
+      '[hash:abcdef0123456789]',
+      '[total:180000]',
+      '[manualoffset:0]',
+      '[ti:KRC1测试]',
+      '[0,800]<0,400,0>第一句<400,400,0>歌词',
+      '[1500,1000]<0,500,0>第二句<500,500,0>歌词',
+    ].join('\n');
+    const buf = krc1Encrypt(rawText);
+    const text = asLrcText(await fnKrc(buf));
+    assert(krcLrcLooksRight(text), `krc1 输出不符合预期: ${JSON.stringify(text.slice(0, 220))}`);
+    for (const bad of ['[id:', '[hash:', '[total:', '[manualoffset:']) {
+      assert(!text.includes(bad), `krc1 输出不应包含扩展头 ${bad}: ${JSON.stringify(text.slice(0, 220))}`);
+    }
+    return 'krc1 魔数解压且过滤扩展头';
+  });
+
+  await suite.sub('krc1 双语翻译 includeTranslation 开关', async () => {
+    assert(typeof fnKrc === 'function', `lyric.js 未导出 krcToLrc`);
+    const langPayload = JSON.stringify({
+      content: [
+        { type: 1, lyricContent: [['第一句中文翻译'], ['第二句中文翻译']] },
+      ],
+      version: 1,
+    });
+    const langB64 = Buffer.from(langPayload, 'utf8').toString('base64');
+    const rawText = [
+      '[id:$00000001]',
+      `[language:${langB64}]`,
+      '[0,800]<0,800,0>Hello line one',
+      '[1500,1000]<0,1000,0>Hello line two',
+    ].join('\n');
+    const buf = krc1Encrypt(rawText);
+
+    const plainText = asLrcText(await fnKrc(buf, { includeTranslation: false }));
+    assert(
+      /\[00:00[.:]0\d\]\s*Hello line one/.test(plainText) && /\[00:01[.:]5\d?\]\s*Hello line two/.test(plainText),
+      `includeTranslation:false 原文缺失: ${JSON.stringify(plainText.slice(0, 220))}`
+    );
+    assert(
+      !plainText.includes('第一句中文翻译') && !plainText.includes('第二句中文翻译'),
+      `includeTranslation:false 不应包含翻译行: ${JSON.stringify(plainText.slice(0, 220))}`
+    );
+    assert(!plainText.includes('[language:'), `输出不应残留 [language:] 头`);
+
+    const biText = asLrcText(await fnKrc(buf, { includeTranslation: true }));
+    assert(
+      /\[00:00[.:]0\d\]\s*Hello line one/.test(biText) && /\[00:00[.:]0\d\]\s*第一句中文翻译/.test(biText),
+      `includeTranslation:true 缺少首句同时间戳翻译: ${JSON.stringify(biText.slice(0, 260))}`
+    );
+    assert(
+      /\[00:01[.:]5\d?\]\s*Hello line two/.test(biText) && /\[00:01[.:]5\d?\]\s*第二句中文翻译/.test(biText),
+      `includeTranslation:true 缺少次句同时间戳翻译: ${JSON.stringify(biText.slice(0, 260))}`
+    );
+    assert(!biText.includes('[language:'), `双语输出不应残留 [language:] 头`);
+    return '原文/双语开关断言通过';
+  });
+
   await suite.sub('convertLyricItems([krc]) 文件转换', async () => {
     if (!state.krcVariant) throw new SkipError('krcToLrc 样本未通过，无法复用 KRC 样本');
     const dir = freshDir(base, 'items');
@@ -1797,6 +1928,43 @@ async function testId3() {
     return `ok:false（NO_ID3_FORMATS 允许，error="${String((ret && ret.error) || '').slice(0, 80)}"）`;
   });
 
+  await suite.sub('with_cover.mp3 id3Read 返回 cover', async () => {
+    const file = needFixture('with_cover.mp3');
+    const r = await read(file);
+    assert(r && r.ok === true, `id3Read(with_cover.mp3) 应返回 {ok:true}，实际 ${safeJson(r)}`);
+    assert(r.cover && typeof r.cover === 'object', `with_cover.mp3 应返回非空 cover 对象，实际 ${safeJson(r.cover)}`);
+    assert(
+      typeof r.cover.dataUrl === 'string' && r.cover.dataUrl.startsWith('data:image/'),
+      `cover.dataUrl 应以 data:image/ 开头，实际 ${safeJson(String(r.cover.dataUrl || '').slice(0, 40))}`
+    );
+    assert(Number(r.cover.size) > 0, `cover.size 应 >0，实际 ${safeJson(r.cover.size)}`);
+    return `${r.cover.mime || 'image'} ${r.cover.size}B`;
+  });
+
+  await suite.sub('mp3 id3Write coverPath / removeCover 回归', async () => {
+    const dir = freshDir(base, 'mp3_cover_ops');
+    const mp3 = path.join(dir, 'cover_ops.mp3');
+    fs.copyFileSync(needFixture('sine.mp3'), mp3);
+    const png = needFixture('cover.png');
+
+    const w1 = await write(mp3, { title: '封面测试', coverPath: png });
+    assert(w1 && w1.ok === true, `id3Write(coverPath) 应返回 {ok:true}，实际 ${safeJson(w1)}`);
+    const r1 = await read(mp3);
+    assert(r1 && r1.ok === true, `写入封面后 id3Read 失败: ${safeJson(r1)}`);
+    assert(r1.cover && typeof r1.cover.dataUrl === 'string' && r1.cover.dataUrl.startsWith('data:image/'), `写入后 cover.dataUrl 异常: ${safeJson(r1.cover)}`);
+    assert(Number(r1.cover.size) > 0, `写入后 cover.size 应 >0`);
+    assert(hasAttachedPic(mp3), '独立 ffprobe 未检测到写入的 attached_pic 封面流');
+
+    const w2 = await write(mp3, { title: '封面测试', removeCover: true });
+    assert(w2 && w2.ok === true, `id3Write(removeCover) 应返回 {ok:true}，实际 ${safeJson(w2)}`);
+    const r2 = await read(mp3);
+    assert(r2 && r2.ok === true, `移除封面后 id3Read 失败: ${safeJson(r2)}`);
+    assert(r2.cover === null, `removeCover 后 cover 应为 null，实际 ${safeJson(r2.cover && { mime: r2.cover.mime, size: r2.cover.size })}`);
+    assert(r2.tags && r2.tags.title === '封面测试', `removeCover 不应丢失原有 title，实际 ${safeJson(r2.tags)}`);
+    assert(!hasAttachedPic(mp3), 'removeCover 后独立 ffprobe 仍检测到 attached_pic 封面流');
+    return `写入 ${r1.cover.size}B 后成功移除`;
+  });
+
   return suite.result();
 }
 
@@ -1965,10 +2133,6 @@ async function testSettings() {
     g1.keepCover === defaults.keepCover && g1.deleteSourceFile === defaults.deleteSourceFile && g1.channels === defaults.channels,
     `set 部分字段后其余默认字段被破坏: ${safeJson({ keepCover: g1.keepCover, deleteSourceFile: g1.deleteSourceFile, channels: g1.channels })}`
   );
-  assert(
-    isDeepStrictEqual(g1.unifyVolume, defaults.unifyVolume),
-    `set 合并后 unifyVolume 应保持默认，实际 ${safeJson(g1.unifyVolume)}`
-  );
   if (setRet && typeof setRet === 'object' && 'volumePercent' in setRet) {
     assert(setRet.volumePercent === 75, `set 返回值中 volumePercent 应为 75，实际 ${safeJson(setRet.volumePercent)}`);
   }
@@ -1984,8 +2148,8 @@ async function testSettings() {
     `重新 createSettingsStore 后读取不一致: ${safeJson(g2)}`
   );
   assert(
-    g2.keepCover === defaults.keepCover && isDeepStrictEqual(g2.unifyVolume, defaults.unifyVolume),
-    `重新加载后未修改字段不一致: ${safeJson({ keepCover: g2.keepCover, unifyVolume: g2.unifyVolume })}`
+    g2.keepCover === defaults.keepCover && g2.channels === defaults.channels,
+    `重新加载后未修改字段不一致: ${safeJson({ keepCover: g2.keepCover, channels: g2.channels })}`
   );
   return `接口=${api.desc}；默认/合并/持久化通过；文件=[${entries.join(', ')}]`;
 }
@@ -2217,6 +2381,315 @@ async function testResultSize() {
 }
 
 // ---------------------------------------------------------------------------
+// 用例：kugou（酷狗加密格式 .kgm / .kgma / .kgg 解密）
+//   用 3 秒 sine.mp3 现场合成一个 crypto_ver 3 的 .kgma（算法是异或流密码，加解密同一变换），
+//   验证：解密结果 = 原文件、probeFile 可解析、任务链可正常转为 mp3（输出名沿用原文件）。
+// ---------------------------------------------------------------------------
+async function testKugou() {
+  const kugou = pickExportObject(requireMain('kugou'), ['decryptKugouFile']);
+  assert(
+    kugou && typeof kugou.decryptKugouFile === 'function' && typeof kugou.decryptToTempFile === 'function',
+    `kugou.js 需导出 decryptKugouFile / decryptToTempFile（实际导出: [${Object.keys(kugou || {}).join(', ')}]）`
+  );
+  const ff = pickExportObject(requireMain('ffmpeg'), ['probeFile']);
+  const api = getTaskApi();
+  const suite = createSuite();
+
+  const dir = freshDir(WORK, 'kugou');
+  const plain = fs.readFileSync(needFixture('sine.mp3'));
+  const header = Buffer.alloc(0x400);
+  Buffer.from('7cd532eb86027f4ba8afa68e0fff9914', 'hex').copy(header, 0);
+  header.writeUInt32LE(0x400, 0x10);
+  header.writeUInt32LE(3, 0x14);
+  header.writeUInt32LE(1, 0x18);
+  for (let i = 0; i < 16; i++) header[0x1c + i] = (i * 17 + 5) & 0xff;
+  // KGM v3 加密是解密变换的逆（含两次半字节混合 F(x)=x^((x&15)<<4)，F 为对合），按流密码公式反推密文
+  const kI = kugou._internals;
+  const cipherAudio = Buffer.allocUnsafe(plain.length);
+  for (let pos = 0; pos < plain.length; pos++) {
+    let msk8 = 0;
+    let off = pos >>> 4;
+    while (off >= 0x11) {
+      msk8 ^= kI.TABLE1[off % 272];
+      off >>>= 4;
+      msk8 ^= kI.TABLE2[off % 272];
+      off >>>= 4;
+    }
+    msk8 = kI.MASK_V2_PRE_DEF[pos % 272] ^ msk8;
+    msk8 ^= (msk8 & 15) << 4;
+    let x = plain[pos] ^ msk8;
+    x ^= (x & 15) << 4;
+    cipherAudio[pos] = header[0x1c + (pos % 17)] ^ x;
+  }
+  const kgma = path.join(dir, 'sine_kugou.kgma');
+  fs.writeFileSync(kgma, Buffer.concat([header, cipherAudio]));
+
+  await suite.sub('kgma 解密 + probeFile', async () => {
+    const dec = kugou.decryptKugouFile(kgma);
+    assert(dec && dec.ok === true, `decryptKugouFile 失败: ${safeJson(dec && dec.error)}`);
+    assert(dec.ext === 'mp3', `解密后格式应为 mp3，实际 ${safeJson(dec.ext)}`);
+    assert(dec.cryptoVer === 3, `cryptoVer 应为 3，实际 ${safeJson(dec.cryptoVer)}`);
+    assert(dec.audio.equals(plain), '解密结果应与原始 mp3 字节完全一致');
+    const pr = await ff.probeFile(kgma);
+    assert(pr && pr.ok === true, `probeFile(.kgma) 应成功: ${safeJson(pr && pr.error)}`);
+    assert(pr.ext === 'kgma', `probe.ext 应为 kgma，实际 ${safeJson(pr.ext)}`);
+    assertNear(pr.duration, 3, 0.5, 'kgma 探测时长');
+    assert(pr.decrypted === true, `probe 结果应带 decrypted:true，实际 ${safeJson(pr.decrypted)}`);
+    return `解密 ${dec.audio.length}B，探测 ${Number(pr.duration).toFixed(2)}s`;
+  });
+
+  await suite.sub('Map 掩码表', async () => {
+    // 掩码表只由密钥与偏移决定：同一偏移重复解密两次应还原（异或对称）
+    const key = Buffer.alloc(256);
+    for (let i = 0; i < key.length; i++) key[i] = (i * 37 + 11) & 0xff;
+    const cipher = new kugou._internals.MapCipher(key);
+    const buf = Buffer.alloc(512);
+    for (let i = 0; i < buf.length; i++) buf[i] = (i * 13) & 0xff;
+    const orig = Buffer.from(buf);
+    cipher.decrypt(buf, 0);
+    assert(!buf.equals(orig), 'MapCipher 未改变数据');
+    cipher.decrypt(buf, 0);
+    assert(buf.equals(orig), 'MapCipher 两次解密应还原原文');
+    return `table=${cipher.table.length}B`;
+  });
+
+  await suite.sub('kgma 通过任务转 mp3', async () => {
+    const outDir = freshDir(WORK, 'kugou_out');
+    const id = nextId('kgm');
+    const run = await runTask(
+      { type: 'convert', items: [{ id, path: kgma }], options: { format: 'mp3', quality: 96000, outputPath: outDir } },
+      { api }
+    );
+    const chk = checkSuccess(run, id, 'kugou-convert');
+    const out = pickSingleOutput(chk.evs, 'kugou-convert', outDir);
+    assertOutputFile(out, 'kugou-convert');
+    assert(path.basename(out) === 'sine_kugou.mp3', `输出名应为 sine_kugou.mp3，实际 ${path.basename(out)}`);
+    const mi = mediaInfo(out);
+    assert(mi.codec === 'mp3', `输出编码应为 mp3，实际 ${mi.codec}`);
+    assertNear(mi.duration, 3, 0.5, '转换输出时长');
+    return `${path.basename(out)} ${Math.round(fs.statSync(out).size / 1024)}KB`;
+  });
+
+  return suite.result();
+}
+
+// ---------------------------------------------------------------------------
+// 用例：decrypt（各平台加密格式解密：ncm / uc / kwm / xm / x2m / mg3d / qmc0 / tm0）
+//   全部现场合成加密样本（算法可逆），验证：decryptFile 还原、probeFile 可解析、任务链可转码。
+// ---------------------------------------------------------------------------
+async function testDecrypt() {
+  const dec = pickExportObject(requireMain('decrypt'), ['decryptFile', 'decryptToTempFile']);
+  assert(
+    dec && typeof dec.decryptFile === 'function' && typeof dec.isDecryptableExt === 'function',
+    `decrypt.js 需导出 decryptFile / isDecryptableExt（实际: [${Object.keys(dec || {}).join(', ')}]）`
+  );
+  for (const e of ['ncm', 'kwm', 'xm', 'x2m', 'x3m', 'mg3d', 'qmc0', 'mgg', 'mflac', 'tkm', 'kgg', 'kgma', 'vpr']) {
+    assert(dec.isDecryptableExt(e) === true, `isDecryptableExt(${e}) 应为 true`);
+  }
+  assert(dec.isDecryptableExt('kya') === false, 'isDecryptableExt(kya) 应为 false');
+
+  const ff = pickExportObject(requireMain('ffmpeg'), ['probeFile']);
+  const T = requireMain('drm-tables');
+  const api = getTaskApi();
+  const suite = createSuite();
+  const base = freshDir(WORK, 'decrypt');
+  const crypto = require('crypto');
+  const plain = fs.readFileSync(needFixture('sine.mp3'));
+  const wav = fs.readFileSync(needFixture('sine2.wav'));
+  const m4aPath = path.join(base, 'src.m4a');
+  ffmpegRun(['-y', '-v', 'error', '-i', needFixture('sine2.wav'), '-c:a', 'aac', m4aPath]);
+  const m4a = fs.readFileSync(m4aPath);
+
+  const writeCase = (name) => path.join(base, name);
+  const expectAudio = async (file, expectExt, check) => {
+    const r = dec.decryptFile(file);
+    assert(r && r.ok === true, `decryptFile(${path.basename(file)}) 失败: ${safeJson(r && r.error)}`);
+    assert(r.ext === expectExt, `${path.basename(file)} 解密后应为 ${expectExt}，实际 ${safeJson(r.ext)}`);
+    if (check) check(r);
+    const pr = await ff.probeFile(file);
+    assert(pr && pr.ok === true, `probeFile(${path.basename(file)}) 应成功: ${safeJson(pr && pr.error)}`);
+    assert(pr.decrypted === true, `probeFile(${path.basename(file)}) 应带 decrypted:true`);
+    assertNear(pr.duration, 3, 0.5, `${path.basename(file)} 时长`);
+  };
+
+  // ---- 合成样本 ----
+  // NCM
+  const buildNcm = () => {
+    const CORE = Buffer.from('687a4852416d736f356b496e62617857', 'hex');
+    const keyData = Buffer.alloc(48);
+    for (let i = 0; i < keyData.length; i++) keyData[i] = (i * 31 + 7) & 0xff;
+    const c = crypto.createCipheriv('aes-128-ecb', CORE, null);
+    const keyCipher = Buffer.concat([c.update(Buffer.concat([Buffer.alloc(17, 0x55), keyData])), c.final()]);
+    for (let i = 0; i < keyCipher.length; i++) keyCipher[i] ^= 0x64;
+    const box = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) box[i] = i;
+    let j = 0;
+    for (let i = 0; i < 256; i++) {
+      j = (box[i] + j + keyData[i % keyData.length]) & 0xff;
+      const t = box[i];
+      box[i] = box[j];
+      box[j] = t;
+    }
+    const keyBox = Buffer.alloc(256);
+    for (let i = 0; i < 256; i++) {
+      const i1 = (i + 1) & 0xff;
+      const si = box[i1];
+      const sj = box[(i1 + si) & 0xff];
+      keyBox[i] = box[(si + sj) & 0xff];
+    }
+    const lenBuf = Buffer.alloc(4);
+    lenBuf.writeUInt32LE(keyCipher.length, 0);
+    const enc = Buffer.from(plain);
+    for (let i = 0; i < enc.length; i++) enc[i] ^= keyBox[i & 0xff];
+    return Buffer.concat([Buffer.from('CTENFDAM', 'latin1'), Buffer.alloc(2), lenBuf, keyCipher, Buffer.alloc(4), Buffer.alloc(13), enc]);
+  };
+
+  // KWM
+  const buildKwm = () => {
+    const header = Buffer.alloc(0x400);
+    Buffer.from('yeelion-kuwo-tme', 'latin1').copy(header, 0);
+    header.writeBigUInt64LE(BigInt('1234567890123456789'), 0x18);
+    const keyStr = header.subarray(0x18, 0x20).readBigUInt64LE(0).toString(10);
+    const trimmed = keyStr.length > 32 ? keyStr.slice(0, 32) : keyStr.padEnd(32, keyStr);
+    const pre = 'MoOtOiTvINGwd2E6n0E1i7L5t2IoOoNk';
+    const mask = Buffer.alloc(32);
+    for (let i = 0; i < 32; i++) mask[i] = pre.charCodeAt(i) ^ trimmed.charCodeAt(i);
+    const enc = Buffer.from(plain);
+    for (let i = 0; i < enc.length; i++) enc[i] ^= mask[i & 31];
+    return Buffer.concat([header, enc]);
+  };
+
+  // XM（虾米 ifmt）
+  const buildXiami = () => {
+    const header = Buffer.alloc(0x10);
+    header.write('ifmt', 0, 'latin1');
+    header.write(' MP3', 4, 'latin1');
+    header[8] = header[9] = header[10] = header[11] = 0xfe;
+    header[0x0f] = 0x5a;
+    const enc = Buffer.alloc(plain.length);
+    for (let i = 0; i < plain.length; i++) enc[i] = ((plain[i] ^ 0xff) + 0x5a) & 0xff;
+    return Buffer.concat([header, enc]);
+  };
+
+  // X2M / X3M
+  const buildX23 = (data, ext) => {
+    const SIZE = 1024;
+    const key = ext === 'x2m' ? Buffer.from('xmly', 'latin1') : Buffer.from('3989d111aad5613940f4fc44b639b292', 'ascii');
+    const table = ext === 'x2m' ? T.X2M_SCRAMBLE : T.X3M_SCRAMBLE;
+    const out = Buffer.from(data);
+    const orig = Buffer.from(data.subarray(0, SIZE));
+    for (let dst = 0; dst < SIZE; dst++) out[table[dst]] = orig[dst] ^ key[dst % key.length];
+    return out;
+  };
+
+  // QMC 静态盒（qmc0 无内嵌密钥）
+  const buildQmcStatic = () => {
+    const enc = Buffer.from(plain);
+    for (let i = 0; i < enc.length; i++) {
+      let off = i;
+      if (off > 0x7fff) off %= 0x7fff;
+      enc[i] ^= T.QMC_STATIC_BOX[(off * off + 27) & 0xff];
+    }
+    const tail = Buffer.alloc(4);
+    tail.writeUInt32LE(0x400, 0);
+    return Buffer.concat([enc, tail]);
+  };
+
+  // MG3D
+  const buildMg3d = () => {
+    const key = Buffer.from('0123456789ABCDEF0123456789ABCDEF', 'ascii');
+    const enc = Buffer.alloc(wav.length + 0x300);
+    for (let i = 0; i < enc.length; i++) enc[i] = ((i < wav.length ? wav[i] : 0) + key[i % 32]) & 0xff;
+    key.copy(enc, 0x200);
+    return enc;
+  };
+
+  // 喜马拉雅 XM（ID3v2）
+  const buildXimalayaXm = () => {
+    const finalB64 = plain.toString('base64');
+    const tsse = finalB64.slice(0, 100);
+    const stage2text = finalB64.slice(100);
+    const track = 7;
+    const pad = Buffer.from('123456781234567812345678', 'latin1');
+    const tb = Buffer.from(String(track), 'latin1');
+    const aesKey = Buffer.concat([pad.subarray(0, 24 - tb.length), tb]);
+    const c2 = crypto.createCipheriv('aes-192-cbc', aesKey, aesKey.subarray(0, 16));
+    const stage2in = Buffer.concat([c2.update(Buffer.from(stage2text, 'utf8')), c2.final()]);
+    let stage1 = Buffer.from(stage2in.toString('base64'), 'latin1');
+    const padN = (16 - (stage1.length % 16)) % 16;
+    if (padN) stage1 = Buffer.concat([stage1, Buffer.alloc(padN, 0x20)]);
+    const iv = Buffer.alloc(16);
+    for (let i = 0; i < 16; i++) iv[i] = (i * 7 + 3) & 0xff;
+    const c1 = crypto.createCipheriv('aes-256-cbc', Buffer.from('ximalayaximalayaximalayaximalaya', 'latin1'), iv);
+    c1.setAutoPadding(false);
+    const encData = Buffer.concat([c1.update(stage1), c1.final()]);
+    const frame = (id, text) => {
+      const head = Buffer.alloc(10);
+      head.write(id, 0, 'latin1');
+      head.writeUInt32BE(1 + Buffer.byteLength(text, 'latin1'), 4);
+      return Buffer.concat([head, Buffer.from([0]), Buffer.from(text, 'latin1')]);
+    };
+    const body = Buffer.concat([
+      frame('TIT2', '测试音频'),
+      frame('TSIZ', String(encData.length)),
+      frame('TRCK', String(track)),
+      frame('TSRC', iv.toString('hex')),
+      frame('TSSE', tsse),
+    ]);
+    const ss = (n) => Buffer.from([(n >> 21) & 0x7f, (n >> 14) & 0x7f, (n >> 7) & 0x7f, n & 0x7f]);
+    return Buffer.concat([Buffer.from('ID3\x04\x00\x00', 'latin1'), ss(body.length), body, encData]);
+  };
+
+  const cases = [
+    ['t.ncm', buildNcm(), 'mp3'],
+    ['t.kwm', buildKwm(), 'mp3'],
+    ['t_xm.xm', buildXiami(), 'mp3'],
+    ['t1.x2m', buildX23(m4a, 'x2m'), 'm4a'],
+    ['t2.x3m', buildX23(m4a, 'x3m'), 'm4a'],
+    ['t.qmc0', buildQmcStatic(), 'mp3'],
+    ['t.mg3d', buildMg3d(), 'wav'],
+    ['t_tm0.tm0', Buffer.from(plain), 'mp3'],
+    ['t_ximi.xm', buildXimalayaXm(), 'mp3'],
+  ];
+  for (const [name, buf, ext] of cases) {
+    await suite.sub(name, async () => {
+      const p = writeCase(name);
+      fs.writeFileSync(p, buf);
+      await expectAudio(p, ext);
+      return `${ext} 3s`;
+    });
+  }
+
+  await suite.sub('uc 缓存', async () => {
+    const p = writeCase('t.uc');
+    const b = Buffer.from(plain);
+    for (let i = 0; i < b.length; i++) b[i] ^= 0xa3;
+    fs.writeFileSync(p, b);
+    await expectAudio(p, 'mp3');
+    return 'mp3 3s';
+  });
+
+  await suite.sub('ncm 任务链转 mp3', async () => {
+    const outDir = freshDir(WORK, 'decrypt_out');
+    const id = nextId('dec');
+    const run = await runTask(
+      { type: 'convert', items: [{ id, path: path.join(base, 't.ncm') }], options: { format: 'mp3', quality: 96000, outputPath: outDir } },
+      { api }
+    );
+    const chk = checkSuccess(run, id, 'decrypt-ncm');
+    const out = pickSingleOutput(chk.evs, 'decrypt-ncm', outDir);
+    assertOutputFile(out, 'decrypt-ncm');
+    assert(path.basename(out) === 't.mp3', `输出名应为 t.mp3，实际 ${path.basename(out)}`);
+    const mi = mediaInfo(out);
+    assert(mi.codec === 'mp3', `输出编码应为 mp3，实际 ${mi.codec}`);
+    assertNear(mi.duration, 3, 0.5, 'ncm 转码输出时长');
+    return `${path.basename(out)} ${Math.round(fs.statSync(out).size / 1024)}KB`;
+  });
+
+  return suite.result();
+}
+
+// ---------------------------------------------------------------------------
 // 主流程
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
@@ -2373,6 +2846,8 @@ async function main() {
     ['cancel-runid', testCancelByRunId],
     ['merge-cap', testMergeCap],
     ['result-size', testResultSize],
+    ['kugou', testKugou],
+    ['decrypt', testDecrypt],
     ['destroy', testDestroy], // 必须最后执行：destroy 后默认 runner 不再接受任务
   ];
 

@@ -248,6 +248,8 @@ input, textarea { user-select: text; }
   flex: 1;
   min-width: 0;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   background: var(--om-bg);
   overflow: hidden;
   position: relative;
@@ -257,7 +259,7 @@ input, textarea { user-select: text; }
    页面基础
    ========================================================================== */
 .om-page {
-  height: 100%;
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -538,6 +540,7 @@ input, textarea { user-select: text; }
   flex: none;
 }
 .om-act:hover { background: var(--om-primary-soft); color: var(--om-primary); }
+.om-act.active { background: var(--om-primary-soft); color: var(--om-primary); }
 .om-act.danger:hover { background: #FDECEC; color: var(--om-danger); }
 .om-act:disabled { opacity: 0.32; cursor: not-allowed; }
 .om-act:disabled:hover { background: transparent; color: #7A8098; }
@@ -925,6 +928,241 @@ input, textarea { user-select: text; }
 .om-id3-actions > div { display: flex; align-items: center; gap: 8px; flex: none; }
 .om-id3-actions .el-button { margin-left: 0 !important; }
 
+/* ID3 封面预览与操作 */
+.om-id3-cover-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+}
+.om-id3-cover {
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+  overflow: hidden;
+  flex: none;
+  background: var(--om-bg);
+  border: 1px solid var(--om-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--om-text-3);
+}
+.om-id3-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.om-id3-cover-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--om-text-3);
+}
+.om-id3-cover-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.om-id3-cover-btns {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.om-id3-cover-btns .el-button { margin-left: 0 !important; }
+.om-id3-cover-hint {
+  font-size: 11.5px;
+  color: var(--om-text-3);
+  line-height: 1.4;
+}
+
+/* ID3 多选与批量编辑 */
+.om-id3-check {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-right: 2px;
+}
+.om-id3-check .el-checkbox { height: auto; margin-right: 0; }
+.om-id3-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid var(--om-border-light);
+  font-size: 12px;
+  color: var(--om-text-2);
+  flex: none;
+}
+.om-id3-batch-bar .el-button { margin-left: 0 !important; }
+.om-id3-batch-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--om-primary-softer);
+  border: 1px solid var(--om-border);
+  color: var(--om-text);
+  font-size: 12.5px;
+  flex: none;
+}
+.om-id3-batch-banner strong { color: var(--om-primary); }
+.om-id3-batch-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.om-id3-batch-field-head .el-checkbox { height: 20px; margin-right: 0; }
+.om-id3-batch-cover-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* ==========================================================================
+   全局底部音频试听栏
+   ========================================================================== */
+.om-player-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 58px;
+  padding: 0 16px;
+  background: var(--om-card);
+  border-top: 1px solid var(--om-border);
+  box-shadow: 0 -2px 10px rgba(24, 30, 66, 0.04);
+  z-index: 10;
+}
+.om-player-play {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  flex: none;
+  background: var(--om-primary);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  outline: none;
+  transition: background 0.15s, transform 0.12s, opacity 0.15s;
+}
+.om-player-play:hover { background: var(--om-primary-hover); }
+.om-player-play:active { transform: scale(0.95); background: var(--om-primary-active); }
+.om-player-play:disabled { opacity: 0.55; cursor: wait; }
+.om-player-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.om-player-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.om-player-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--om-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.om-player-ext { flex: none; }
+.om-player-err {
+  flex: none;
+  font-size: 11px;
+  color: var(--om-danger);
+  background: rgba(229, 72, 77, 0.1);
+  border-radius: 4px;
+  padding: 0 5px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+.om-player-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.om-player-time {
+  flex: none;
+  font-size: 11px;
+  color: var(--om-text-3);
+  font-variant-numeric: tabular-nums;
+  min-width: 34px;
+  text-align: center;
+}
+.om-player-slider {
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+}
+.om-player-slider .el-slider__runway { height: 4px; margin: 0; }
+.om-player-slider .el-slider__bar { height: 4px; }
+.om-player-slider .el-slider__button-wrapper { top: -11px; height: 26px; width: 26px; }
+.om-player-slider .el-slider__button { width: 10px; height: 10px; }
+.om-player-compare {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--om-bg);
+  border: 1px solid var(--om-border);
+  gap: 2px;
+}
+.om-player-seg {
+  border: none;
+  background: transparent;
+  color: var(--om-text-2);
+  font-size: 11.5px;
+  font-family: inherit;
+  padding: 4px 9px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+.om-player-seg:hover { color: var(--om-text); }
+.om-player-seg.active {
+  background: var(--om-card);
+  color: var(--om-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(24, 30, 66, 0.08);
+}
+.om-player-vol {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 96px;
+}
+.om-player-vol-icon { color: var(--om-text-3); flex: none; }
+.om-player-vol-slider { flex: 1; min-width: 0; height: 18px; }
+.om-player-vol-slider .el-slider__runway { height: 4px; margin: 0; }
+.om-player-vol-slider .el-slider__bar { height: 4px; }
+.om-player-vol-slider .el-slider__button-wrapper { top: -11px; height: 26px; width: 26px; }
+.om-player-vol-slider .el-slider__button { width: 9px; height: 9px; }
+.om-player-close { flex: none; }
+
 /* ==========================================================================
    设置对话框
    ========================================================================== */
@@ -963,6 +1201,7 @@ input, textarea { user-select: text; }
 .om-set-radios .el-radio { margin-right: 0; height: 28px; }
 .om-set-radios .el-radio__label { font-size: 13px; }
 .om-set-slider { display: flex; align-items: center; gap: 10px; width: 190px; flex: none; }
+.om-set-select { width: 190px; flex: none; }
 .om-set-slider .el-slider { flex: 1; min-width: 0; }
 .om-set-slider .el-slider__runway { margin: 0; }
 .om-set-val {
@@ -1140,4 +1379,28 @@ html.dark .om-tip.el-popper.is-dark {
 html.dark .om-tip.el-popper.is-dark > .el-popper__arrow::before {
   background: #2B2E3A;
   border-color: #3A3E4D;
+}
+
+/* --- 深色：全局底部试听栏 / ID3 封面与批量编辑 --- */
+html.dark .om-player-bar {
+  background: var(--om-card);
+  border-top-color: var(--om-border);
+  box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.35);
+}
+html.dark .om-player-seg.active {
+  background: var(--om-primary-soft);
+  color: var(--om-primary);
+  box-shadow: none;
+}
+html.dark .om-player-err {
+  color: #FF9B9F;
+  background: rgba(242, 109, 109, 0.14);
+}
+html.dark .om-id3-cover {
+  background: #181A21;
+  border-color: var(--om-border);
+}
+html.dark .om-id3-batch-banner {
+  background: var(--om-primary-softer);
+  border-color: rgba(108, 118, 245, 0.28);
 }

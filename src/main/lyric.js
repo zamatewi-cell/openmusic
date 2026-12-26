@@ -7,14 +7,15 @@
  * 导出：
  *   convertLyricFile(srcPath, options)  → { ok, outputPath?, error? }
  *   convertLyricItems(items, options)   → Promise<Array<{ id, ok, outputPath?, error? }>>
- *   krcToLrc(buf)      → string（失败 throw Error，中文原因）
+ *   krcToLrc(buf, options) → string（失败 throw Error，中文原因）
  *   qrcToLrc(buf)      → string（失败 throw Error，中文原因）
  *   trcToLrc(text|buf) → string
  *   lrcNormalize(text) → string
  *   decodeText(buf|str)→ string（编码探测：BOM → UTF-8 严格 → GBK）
  *
  * options: { codedFormat: 1|2（1=UTF-8，2=GBK）, outputPath?: ''（空=源文件目录）,
- *           createFolder?: false（true=在输出目录下再拼接 OpenMusic 子目录并自动创建） }
+ *           createFolder?: false（true=在输出目录下再拼接 OpenMusic 子目录并自动创建）,
+ *           includeTranslation?: false（true=KRC 含 [language:] 翻译时输出双语同时间戳行） }
  */
 
 const fs = require('fs');
@@ -26,7 +27,13 @@ const iconv = require('iconv-lite');
 
 const SUPPORTED_EXTS = ['lrc', 'krc', 'qrc', 'trc'];
 
-// KRC 文件字节异或密钥
+// 真实酷狗 KRC 魔数 "krc1" 与标准 16 字节异或密钥
+const KRC_MAGIC = Buffer.from([0x6B, 0x72, 0x63, 0x31]);
+const KRC_XOR_KEY_16 = [
+  0x40, 0x47, 0x61, 0x77, 0x5E, 0x32, 0x74, 0x47,
+  0x51, 0x36, 0x31, 0x2D, 0xCE, 0xD2, 0x6E, 0x69,
+];
+// 旧版合成样本兼容：4 字节异或密钥
 const KRC_XOR_KEY = [0x40, 0x47, 0x49, 0x46];
 
 // QRC 密钥（24 字节；QRC 实际使用 3DES/DES-EDE3-ECB，如环境支持 DES-ECB 也会用前 8 字节尝试）
@@ -220,17 +227,49 @@ function extractLyricContent(raw) {
 }
 
 /**
+ * 解析 KRC [language:<base64>] 行中的中文翻译（type === 1）
+ * 兼容 lyricContent 为二维数组或一维数组；解析失败静默返回 null
+ * @param {string|null} b64
+ * @returns {string[]|null}
+ */
+function extractKrcTranslations(b64) {
+  if (!b64 || typeof b64 !== 'string') return null;
+  try {
+    const jsonText = Buffer.from(b64.trim(), 'base64').toString('utf8');
+    const parsed = JSON.parse(jsonText);
+    if (!parsed || !Array.isArray(parsed.content)) return null;
+    const item = parsed.content.find((c) => c && c.type === 1 && Array.isArray(c.lyricContent));
+    if (!item) return null;
+    return item.lyricContent.map((row) => {
+      if (Array.isArray(row)) {
+        return row.map((seg) => (seg == null ? '' : String(seg))).join('').trim();
+      }
+      return (row == null ? '' : String(row)).trim();
+    });
+  } catch (_err) {
+    return null;
+  }
+}
+
+/**
  * 解析 "毫秒起始,毫秒时长" 格式歌词内容（KRC / QRC 通用）→ LRC 文本
  * 支持 [start,dur]text 行（毫秒），附带解析常见元数据行（[ti:] [ar:] 等）。
+ * 当 options.includeTranslation === true 且原文含 [language:<base64>] 时，
+ * 按正文 [start,dur] 原始行序在对应歌词行后紧随输出同时间戳翻译行。
+ * @param {string} decoded
+ * @param {string} label
+ * @param {{ includeTranslation?: boolean }} [options]
  */
-function timedContentToLrc(decoded, label) {
+function timedContentToLrc(decoded, label, options) {
   const raw = String(decoded == null ? '' : decoded);
   const extracted = extractLyricContent(raw);
   const hadWrapper = extracted !== null;
   const content = stripBom(hadWrapper ? extracted : raw);
+  const includeTranslation = !!(options && options.includeTranslation === true);
 
   const meta = [];
   const entries = [];
+  let langBase64 = null;
   const lines = content.split(/\r\n|\r|\n/);
   for (const rawLine of lines) {
     const line = stripBom(rawLine).trim();
@@ -246,8 +285,13 @@ function timedContentToLrc(decoded, label) {
       continue;
     }
     const mm = META_LINE_RE.exec(line);
-    if (mm && META_KEYS.has(mm[1].toLowerCase())) {
-      meta.push(line);
+    if (mm) {
+      const key = mm[1].toLowerCase();
+      if (META_KEYS.has(key)) {
+        meta.push(line);
+      } else if (includeTranslation && key === 'language' && langBase64 === null) {
+        langBase64 = mm[2].trim();
+      }
     }
   }
 
@@ -263,10 +307,16 @@ function timedContentToLrc(decoded, label) {
     throw new Error(label + ' 内容中未找到歌词行');
   }
 
+  const translations = includeTranslation ? extractKrcTranslations(langBase64) : null;
   entries.sort((a, b) => (a.start - b.start) || (a.order - b.order));
   const out = meta.slice();
   for (const e of entries) {
-    out.push(formatLrcTime(e.start) + e.text);
+    const ts = formatLrcTime(e.start);
+    out.push(ts + e.text);
+    if (translations && e.order < translations.length) {
+      const transText = translations[e.order];
+      if (transText) out.push(ts + transText);
+    }
   }
   return out.join('\n') + '\n';
 }
@@ -298,28 +348,45 @@ function lrcNormalize(input) {
 
 /**
  * KRC → LRC
- * 字节异或 [0x40,0x47,0x49,0x46] → zlib inflate → XML 中 LyricContent（[起始ms,时长ms]文本）
+ * 优先识别 "krc1" 4 字节魔数并使用标准 16 字节异或密钥解压；
+ * 无魔数或 16 字节解压失败时回退至原有 4 字节 [0x40,0x47,0x49,0x46] 异或分支，兼容旧合成样本。
  * @param {Buffer} buf
+ * @param {{ includeTranslation?: boolean }} [options]
  * @returns {string} LRC 文本（失败 throw Error）
  */
-function krcToLrc(buf) {
+function krcToLrc(buf, options) {
   const src = Buffer.isBuffer(buf) ? buf : Buffer.from(buf || []);
   if (!src.length) return '';
-  const decrypted = Buffer.alloc(src.length);
-  for (let i = 0; i < src.length; i++) {
-    decrypted[i] = src[i] ^ KRC_XOR_KEY[i % 4];
+
+  let inflated = null;
+  // 1) 真实酷狗 .krc：前 4 字节为 "krc1"，后续字节用 16 字节密钥异或后 zlib 解压
+  if (src.length > 4 && src.subarray(0, 4).equals(KRC_MAGIC)) {
+    const body = src.subarray(4);
+    const decrypted16 = Buffer.alloc(body.length);
+    for (let i = 0; i < body.length; i++) {
+      decrypted16[i] = body[i] ^ KRC_XOR_KEY_16[i % 16];
+    }
+    inflated = tryInflate(decrypted16);
   }
-  let inflated = tryInflate(decrypted);
+
+  // 2) 回退：兼容原有 4 字节异或密钥及小幅头部偏移
   if (!inflated) {
-    // 少数文件前面可能带少量头部字节，尝试小幅偏移
-    for (let offset = 1; offset <= 16 && offset < decrypted.length && !inflated; offset++) {
-      inflated = tryInflate(decrypted.subarray(offset));
+    const decrypted = Buffer.alloc(src.length);
+    for (let i = 0; i < src.length; i++) {
+      decrypted[i] = src[i] ^ KRC_XOR_KEY[i % 4];
+    }
+    inflated = tryInflate(decrypted);
+    if (!inflated) {
+      for (let offset = 1; offset <= 16 && offset < decrypted.length && !inflated; offset++) {
+        inflated = tryInflate(decrypted.subarray(offset));
+      }
     }
   }
+
   if (!inflated) {
     throw new Error('KRC 解压失败：文件可能已损坏或不是有效的 KRC 文件');
   }
-  return timedContentToLrc(decodeText(inflated), 'KRC');
+  return timedContentToLrc(decodeText(inflated), 'KRC', options);
 }
 
 /**
@@ -437,7 +504,7 @@ function uniqueOutputPath(outDir, baseName, ext) {
 /**
  * 转换单个歌词文件为 .lrc
  * @param {string} srcPath
- * @param {{ codedFormat?: 1|2, outputPath?: string, createFolder?: boolean }} [options]
+ * @param {{ codedFormat?: 1|2, outputPath?: string, createFolder?: boolean, includeTranslation?: boolean }} [options]
  * @returns {{ ok: boolean, outputPath?: string, error?: string }}
  */
 function convertLyricFile(srcPath, options) {
@@ -478,7 +545,7 @@ function convertLyricFile(srcPath, options) {
         lrcText = decodeText(buf);
         break;
       case 'krc':
-        lrcText = krcToLrc(buf);
+        lrcText = krcToLrc(buf, opts);
         break;
       case 'qrc':
         lrcText = qrcToLrc(buf);
@@ -522,7 +589,7 @@ function convertLyricFile(srcPath, options) {
 /**
  * 批量转换歌词文件（按传入顺序逐个处理）
  * @param {Array<{id: string, path: string}>} items
- * @param {{ codedFormat?: 1|2, outputPath?: string, createFolder?: boolean }} [options]
+ * @param {{ codedFormat?: 1|2, outputPath?: string, createFolder?: boolean, includeTranslation?: boolean }} [options]
  * @returns {Promise<Array<{ id: any, ok: boolean, outputPath?: string, error?: string }>>}
  */
 async function convertLyricItems(items, options) {

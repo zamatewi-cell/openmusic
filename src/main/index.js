@@ -3,6 +3,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, screen, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { pathToFileURL } = require('url');
 const CONST = require('../shared/constants.js');
 
 function safeRequire(rel, fallback) {
@@ -59,6 +60,22 @@ const id3 = safeRequire('./id3.js', {
   id3Read: async () => ({ ok: false, error: 'ID3 模块加载失败' }),
   id3Write: async () => ({ ok: false, error: 'ID3 模块加载失败' }),
 });
+const decryptMod = safeRequire('./decrypt.js', null);
+
+// 本地试听临时解密目录列表（保留最近 5 个，退出时全量清理）
+const previewTempDirs = [];
+const MAX_PREVIEW_TEMP_DIRS = 5;
+
+function cleanupAllPreviewTempDirs() {
+  while (previewTempDirs.length) {
+    const dir = previewTempDirs.pop();
+    try {
+      if (decryptMod && typeof decryptMod.removeTempDir === 'function') decryptMod.removeTempDir(dir);
+    } catch (_e) {
+      /* ignore */
+    }
+  }
+}
 
 const APP_NAME = 'OpenMusic';
 const DEFAULT_WINDOW_BOUNDS = { width: 1180, height: 760 };
@@ -123,6 +140,9 @@ function dialogFiltersForKind(kind) {
   }
   if (kind === 'lyric') {
     return [{ name: '歌词文件', extensions: lyricExts }, { name: '所有文件', extensions: ['*'] }];
+  }
+  if (kind === 'image') {
+    return [{ name: '图片文件', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp'] }, { name: '所有文件', extensions: ['*'] }];
   }
   return [
     { name: '音视频文件', extensions: uniq },
@@ -589,6 +609,52 @@ function registerIpc() {
     }
   });
 
+  // ---------- 本地试听桥接 ----------
+  ipcMain.handle('media:resolvePlayable', async (_e, filePath) => {
+    try {
+      if (typeof filePath !== 'string' || !filePath.trim()) {
+        return { ok: false, error: '文件路径为空' };
+      }
+      const resolved = path.resolve(filePath);
+      let st;
+      try {
+        st = fs.statSync(resolved);
+      } catch (_err) {
+        return { ok: false, error: '文件不存在或无法访问' };
+      }
+      if (!st.isFile()) {
+        return { ok: false, error: '不是有效的文件' };
+      }
+      const ext = path.extname(resolved).replace(/^\./, '').toLowerCase();
+      if (
+        decryptMod &&
+        typeof decryptMod.isDecryptableExt === 'function' &&
+        typeof decryptMod.decryptToTempFile === 'function' &&
+        decryptMod.isDecryptableExt(ext)
+      ) {
+        const dec = decryptMod.decryptToTempFile(resolved);
+        if (!dec || !dec.ok || !dec.path) {
+          return { ok: false, error: '加密文件解密失败：' + ((dec && dec.error) || '未知原因') };
+        }
+        if (dec.dir) {
+          previewTempDirs.push(dec.dir);
+          while (previewTempDirs.length > MAX_PREVIEW_TEMP_DIRS) {
+            const oldDir = previewTempDirs.shift();
+            try {
+              if (typeof decryptMod.removeTempDir === 'function') decryptMod.removeTempDir(oldDir);
+            } catch (_err) {
+              /* ignore */
+            }
+          }
+        }
+        return { ok: true, url: pathToFileURL(path.resolve(dec.path)).href };
+      }
+      return { ok: true, url: pathToFileURL(resolved).href };
+    } catch (e) {
+      return { ok: false, error: e && e.message ? e.message : String(e) };
+    }
+  });
+
   // ---------- 探测 ----------
   ipcMain.handle('probe:file', async (_e, filePath) => {
     try {
@@ -791,10 +857,14 @@ if (!gotLock) {
   let quitPrepared = false;
   app.on('before-quit', (e) => {
     forceQuit = true;
+    cleanupAllPreviewTempDirs();
     if (quitPrepared || !isTaskBusy()) return;
     e.preventDefault();
     quitPrepared = true;
     stopTasksAndWait().then(() => app.quit());
+  });
+  app.on('will-quit', () => {
+    cleanupAllPreviewTempDirs();
   });
 
   app.whenReady().then(() => {

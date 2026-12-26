@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   const OM = window.OM;
+  const C = window.OM_CONST || {};
   const Vue = window.Vue;
   const { ref, reactive, watch } = Vue;
 
@@ -84,7 +85,13 @@
         }
       }
 
-      return { form: form, saving: saving, onVisible: onVisible, close: close, save: save };
+      const channelsList = Array.isArray(C.CHANNELS) ? C.CHANNELS : [
+        { label: '单声道', value: 1 },
+        { label: '双声道', value: 2 },
+        { label: '与原音频一致', value: -1 },
+      ];
+
+      return { form: form, saving: saving, channelsList: channelsList, onVisible: onVisible, close: close, save: save };
     },
     template: `
       <el-dialog
@@ -122,6 +129,16 @@
               <div class="om-set-desc">仅对 mp3、m4a、flac、ogg、wma 等支持封面的格式生效</div>
             </div>
             <el-switch v-model="form.keepCover"></el-switch>
+          </div>
+
+          <div class="om-set-row">
+            <div class="om-set-info">
+              <div class="om-set-name">默认声道</div>
+              <div class="om-set-desc">选择转换时的默认输出声道数，默认与原音频一致</div>
+            </div>
+            <el-select v-model="form.channels" class="om-set-select" placeholder="请选择声道">
+              <el-option v-for="c in channelsList" :key="c.value" :label="c.label" :value="c.value"></el-option>
+            </el-select>
           </div>
 
           <div class="om-set-row">

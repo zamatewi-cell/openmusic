@@ -119,6 +119,7 @@
           <keep-alive>
             <component :is="pageComponent"></component>
           </keep-alive>
+          <om-player-bar></om-player-bar>
         </main>
       </div>
       <om-settings-dialog v-model="settingsVisible"></om-settings-dialog>
@@ -263,6 +264,7 @@
         window.removeEventListener('hashchange', onHashChange);
         window.removeEventListener('keydown', onKeydown);
         stopThemeWatch();
+        if (OM.player && typeof OM.player.close === 'function') OM.player.close();
       });
 
       return {
